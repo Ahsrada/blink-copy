@@ -1,5 +1,7 @@
 //! Apartment-threaded Explorer drop handler. Inspect selection metadata only.
 //! The EXE owns each accepted transfer. No keyboard hook or clipboard listener.
+#[allow(dead_code)] // Process-wide compatibility settings are EXE-only.
+mod cloud;
 #[path = "drop_handler/data.rs"]
 mod data;
 #[path = "drop_handler/launch.rs"]

@@ -130,6 +130,7 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
             history.update(std::slice::from_ref(&s), id);
             if s.status.is_finished()
                 || s.conflict.is_some()
+                || s.download.is_some()
                 || start.elapsed() >= Duration::from_millis(500)
             {
                 break;

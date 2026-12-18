@@ -1,10 +1,15 @@
 //! Explicit copy/move operations. Ordinary, conflict-free copies keep the bounded pipeline.
+#[cfg(test)]
+#[path = "transfer/cloud_tests.rs"]
+mod cloud_tests;
 #[path = "transfer/conflicts.rs"]
 mod conflicts;
 use conflicts::{Conflicts, Item, Work};
 pub(crate) use conflicts::{Reply, Resolver};
 #[path = "transfer/fsops.rs"]
 pub(crate) mod fsops;
+#[path = "transfer/onedrive.rs"]
+mod onedrive;
 #[cfg(test)]
 #[path = "transfer/selection_tests.rs"]
 mod selection_tests;
@@ -14,6 +19,7 @@ mod staged;
 #[path = "transfer/tests.rs"]
 mod tests;
 use crate::{
+    cloud,
     copy::{self, Progress},
     verify,
     win32::{self, FileId},
@@ -98,7 +104,7 @@ fn inspect(path: &Path) -> io::Result<(FileId, Metadata)> {
 // Reopen both parent chains from the root without following reparse points.
 fn pin_parents(parents: [&Path; 2]) -> io::Result<Vec<File>> {
     let mut guards = Vec::new();
-    for parent in parents {
+    for (index, parent) in parents.into_iter().enumerate() {
         for dir in parent
             .ancestors()
             .filter(|d| d.parent().is_some())
@@ -106,7 +112,11 @@ fn pin_parents(parents: [&Path; 2]) -> io::Result<Vec<File>> {
             .into_iter()
             .rev()
         {
-            guards.push(copy::pin_destination(dir)?);
+            guards.push(if index == 0 {
+                onedrive::pin_directory(dir)?
+            } else {
+                copy::pin_destination(dir)?
+            });
         }
     }
     Ok(guards)
@@ -160,7 +170,7 @@ fn target_stamp(target: &Path) -> io::Result<Option<Selected>> {
 }
 
 pub(crate) fn capture(req: &Request, state: &Progress) -> io::Result<Selection> {
-    let path = copy::checked_root(&req.destination)?;
+    let path = copy::destination_root(&req.destination)?;
     let dest = win32::file_id(&path)?;
     let mut sources = Vec::with_capacity(req.sources.len());
     let mut targets = Vec::new();
@@ -168,8 +178,8 @@ pub(crate) fn capture(req: &Request, state: &Progress) -> io::Result<Selection> 
         if state.cancelled.load(Relaxed) {
             return Err(ErrorKind::Interrupted.into());
         }
-        let source = copy::checked_root(source)?;
-        let (id, meta) = inspect(&source)?;
+        let source = onedrive::checked_source(source, req.operation)?;
+        let (id, meta) = onedrive::inspect(&source)?;
         sources.push(Selected::new(id, &meta));
         if req.policy == Policy::Overwrite {
             let name = source
@@ -188,19 +198,24 @@ pub(crate) fn capture(req: &Request, state: &Progress) -> io::Result<Selection> 
 fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
     let mut stack: Vec<(File, fs::ReadDir)> = Vec::new();
     let mut next = Some(path.to_path_buf());
+    let synced = cloud::in_onedrive(path);
     let mut files = 0u64;
     let mut bytes = 0u64;
     while let Some(item) = next.take() {
         state.check()?;
         let m = fs::symlink_metadata(&item)?;
-        copy::supported(&item, &m)?;
+        if synced {
+            onedrive::supported(&item, &m)?;
+        } else {
+            copy::supported(&item, &m)?;
+        }
         if m.is_file() {
             files += 1;
             bytes = bytes
                 .checked_add(m.len())
                 .ok_or_else(|| Error::other("파일 크기 합계 초과"))?;
         } else {
-            stack.push((copy::pin_destination(&item)?, fs::read_dir(&item)?));
+            stack.push((onedrive::pin_directory(&item)?, fs::read_dir(&item)?));
         }
         while let Some((_, entries)) = stack.last_mut() {
             if let Some(entry) = entries.next() {
@@ -235,8 +250,8 @@ fn plan(
     let mut existing = HashSet::new();
     for input in &req.sources {
         state.check()?;
-        let path = copy::checked_root(input)?;
-        let (id, m) = inspect(&path)?;
+        let path = onedrive::checked_source(input, req.operation)?;
+        let (id, m) = onedrive::inspect(&path)?;
         if path.file_name().is_none() || parents.contains(&id) || !ids.insert(id) {
             return Err(issue(
                 ErrorKind::InvalidInput,
@@ -246,6 +261,7 @@ fn plan(
         }
         let name = path.file_name().unwrap();
         let target = dest.join(name);
+        copy::local_target(&target)?;
         let source = Selected::new(id, &m);
         let prior = target_stamp(&target)?;
         if let Some(selection) = selected {
@@ -322,7 +338,7 @@ fn plan(
         }
         previous = root.path.parent();
         for ancestor in root.path.ancestors().skip(1) {
-            let parent_id = win32::file_id(ancestor)?;
+            let parent_id = onedrive::parent_id(ancestor)?;
             if ids.contains(&parent_id) || existing.contains(&parent_id) {
                 return Err(issue(
                     ErrorKind::InvalidInput,
@@ -465,6 +481,7 @@ impl<F: Resolver> Job<'_, F> {
         let mut names = std::collections::BTreeSet::new();
         for root in roots {
             if root.source.directory
+                || cloud::in_onedrive(&root.path)
                 || root.bytes > copy::SMALL_LIMIT
                 || root.target.is_some()
                 || root.path.parent() != Some(parent)
@@ -491,6 +508,7 @@ impl<F: Resolver> Job<'_, F> {
                 let root = &roots[index];
                 let source = &root.path;
                 let target = dest.join(source.file_name().unwrap());
+                copy::local_target(&target)?;
                 match fs::symlink_metadata(&target) {
                     Ok(_) => return Ok(None),
                     Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -644,10 +662,13 @@ impl<F: Resolver> Job<'_, F> {
                     root: selection,
                 },
             mut consent,
-            guards,
+            mut guards,
             expected,
         } = work;
-        let (id, meta) = inspect(&src)?;
+        if selection.is_some() && guards.is_empty() && cloud::in_onedrive(&src) {
+            guards = pin_parents([src.parent().unwrap(), &parent])?;
+        }
+        let (id, meta) = onedrive::inspect(&src)?;
         let source = Selected::new(id, &meta);
         if selection.is_some_and(|r| r.source != source)
             || expected
@@ -689,6 +710,13 @@ impl<F: Resolver> Job<'_, F> {
         loop {
             self.state.check()?;
             let mut approved = None;
+            if cloud::in_onedrive(&target) {
+                return Err(issue(
+                    ErrorKind::Unsupported,
+                    &target,
+                    "OneDrive 대상은 탐색기를 사용하세요.",
+                ));
+            }
             match fs::symlink_metadata(&target) {
                 Ok(_) if keep_both => {
                     suffix += 1;
@@ -744,13 +772,13 @@ impl<F: Resolver> Job<'_, F> {
                             conflicts.defer(item(), source, existing, None)?;
                             return Ok(None);
                         }
-                        let (guard, displayed) = copy::pin(
+                        let (guard, displayed, displayed_id) = onedrive::pin_for_prompt(
                             &src,
                             FILE_SHARE_READ
                                 | FILE_SHARE_DELETE
                                 | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
                         )?;
-                        if Selected::new(win32::handle_id(&guard)?, &displayed) != source {
+                        if Selected::new(displayed_id, &displayed) != source {
                             return Err(issue(
                                 ErrorKind::InvalidData,
                                 &src,
@@ -870,6 +898,10 @@ impl<F: Resolver> Job<'_, F> {
         approval: Option<&Approval>,
     ) -> io::Result<Option<Frame>> {
         let moving = self.req.operation == Operation::Move;
+        let synced = cloud::in_onedrive(src);
+        if moving && synced {
+            return Err(onedrive::move_error(src));
+        }
         let merging = meta.is_dir() && approval.is_some();
         if moving && !merging && win32::same_volume(&id, &self.destination.id) {
             let (files, bytes) = match root {
@@ -886,25 +918,31 @@ impl<F: Resolver> Job<'_, F> {
             return Ok(None);
         }
         let planned_copy = root.is_some()
+            && !synced
             && !moving
             && !self.req.verify
             && approval.is_none()
             && target.file_name() == src.file_name();
-        let (pin, info) = copy::pin(
-            src,
-            FILE_SHARE_READ
-                | if meta.is_dir() && !planned_copy {
-                    FILE_SHARE_WRITE
-                } else {
-                    0
-                },
-        )?;
-        if win32::handle_id(&pin)? != id
-            || info.is_dir() != meta.is_dir()
-            || root.is_some_and(|r| r.source != Selected::new(id, &info))
-        {
-            return Err(issue(ErrorKind::InvalidData, src, "원본이 변경되었습니다."));
-        }
+        let (pin, info) = if synced {
+            onedrive::prepare(src, &Selected::new(id, meta), self.state)?
+        } else {
+            let (pin, info) = copy::pin(
+                src,
+                FILE_SHARE_READ
+                    | if meta.is_dir() && !planned_copy {
+                        FILE_SHARE_WRITE
+                    } else {
+                        0
+                    },
+            )?;
+            if win32::handle_id(&pin)? != id
+                || info.is_dir() != meta.is_dir()
+                || root.is_some_and(|r| r.source != Selected::new(id, &info))
+            {
+                return Err(issue(ErrorKind::InvalidData, src, "원본이 변경되었습니다."));
+            }
+            (pin, info)
+        };
         // Recheck the paths after a possible queue or conflict wait. Holding
         // the leaf alone does not verify its ancestors or the destination path.
         if planned_copy {
@@ -927,7 +965,7 @@ impl<F: Resolver> Job<'_, F> {
             return Ok(None);
         }
         if info.is_dir() {
-            if moving || self.req.verify {
+            if moving || synced || self.req.verify {
                 verify::ensure_plain_directory(src)?;
             }
             if !merging {
@@ -958,7 +996,7 @@ impl<F: Resolver> Job<'_, F> {
             target,
             approval.map(Approval::file).transpose()?,
             self.state,
-            moving || self.req.verify,
+            moving || synced || self.req.verify,
             moving,
             info.len(),
         )?;

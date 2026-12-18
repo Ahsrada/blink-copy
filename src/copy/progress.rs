@@ -8,7 +8,7 @@ use std::{
             Ordering::{Acquire, Relaxed, Release},
         },
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -29,6 +29,7 @@ pub struct Progress {
     pause_lock: Mutex<()>,
     resumed: Condvar,
     tracking: OnceLock<Mutex<Vec<Arc<ActiveFile>>>>,
+    downloads: Mutex<Downloads>,
 }
 
 impl Progress {
@@ -70,6 +71,10 @@ impl Progress {
             .unwrap_or_else(PoisonError::into_inner);
         let paused = paused && !self.cancelled.load(Acquire);
         self.paused.store(paused, Release);
+        self.downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_running(!paused && !self.cancelled.load(Acquire));
         if !paused {
             self.resumed.notify_all();
         }
@@ -105,6 +110,35 @@ impl Progress {
         self.tracking.get_or_init(Mutex::default);
     }
 
+    // Hydration runs serially, before the source enters the copy engine.
+    // Downloaded ranges are local source data, never bytes written to a target.
+    pub(crate) fn begin_download(&self, source: &Path, total: u64) -> Download<'_> {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        debug_assert!(downloads.file.is_none());
+        downloads.file = Some((source.to_owned(), 0, total));
+        downloads.set_running(!self.is_paused() && !self.cancelled.load(Acquire));
+        Download(&self.downloads)
+    }
+
+    pub(crate) fn download(&self) -> Option<(PathBuf, u64, u64)> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .file
+            .clone()
+    }
+
+    pub(crate) fn download_elapsed(&self) -> Duration {
+        let downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        downloads.elapsed + downloads.since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+
     pub(crate) fn track(&self, source: &Path) -> Option<TrackedFile<'_>> {
         let files = self.tracking.get()?;
         let file = Arc::new(ActiveFile {
@@ -128,6 +162,44 @@ impl Progress {
         let file = files.last()?;
         let sent = file.transferred.load(Relaxed);
         Some((file.source.clone(), sent, file.size.load(Relaxed).max(sent)))
+    }
+}
+
+#[derive(Default)]
+struct Downloads {
+    file: Option<(PathBuf, u64, u64)>,
+    since: Option<Instant>,
+    elapsed: Duration,
+}
+
+impl Downloads {
+    fn set_running(&mut self, running: bool) {
+        if let Some(since) = self.since.take() {
+            self.elapsed += since.elapsed();
+        }
+        if running && self.file.is_some() {
+            self.since = Some(Instant::now());
+        }
+    }
+}
+
+#[must_use]
+pub(crate) struct Download<'a>(&'a Mutex<Downloads>);
+
+impl Download<'_> {
+    pub(crate) fn update(&self, completed: u64) {
+        let mut downloads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, present, total)) = &mut downloads.file {
+            *present = completed.min(*total);
+        }
+    }
+}
+
+impl Drop for Download<'_> {
+    fn drop(&mut self) {
+        let mut downloads = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        downloads.set_running(false);
+        downloads.file = None;
     }
 }
 
@@ -164,6 +236,34 @@ impl Drop for TrackedFile<'_> {
 mod tests {
     use super::*;
     use std::{sync::mpsc, thread};
+
+    #[test]
+    fn download_does_not_change_copy_counts_and_clears_on_cancel() {
+        let state = Progress::default();
+        let path = Path::new("test.bin");
+        state.commit(20, 0);
+        {
+            let download = state.begin_download(path, 100);
+            assert_eq!(state.download(), Some((path.into(), 0, 100)));
+            download.update(60);
+            assert_eq!(state.download(), Some((path.into(), 60, 100)));
+            state.set_paused(true);
+            let paused = state.download_elapsed();
+            assert_eq!(state.download_elapsed(), paused);
+            state.set_paused(false);
+            download.update(u64::MAX);
+            assert_eq!(state.download(), Some((path.into(), 100, 100)));
+            state.cancel();
+            assert_eq!(
+                state.check().unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+        }
+        assert_eq!(state.download(), None);
+        assert_eq!(state.byte_counts(), (20, 0));
+        assert_eq!(state.files.load(Relaxed), 1);
+        assert!(state.current_file().is_none());
+    }
 
     #[test]
     fn tracking_is_optional_and_retires_only_its_own_transfer() {

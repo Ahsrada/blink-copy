@@ -2,6 +2,18 @@
 
 2026-12-19 · Windows 10·11 x64 · Rust + Win32 · [설계](rust-win32-file-copy.md) · [탐색기 연동](explorer-integration.md)
 
+## 0.1.4 OneDrive 원본 복사
+
+[사용 방법](guide.md#onedrive에서-복사하기) · [원본 판별](explorer-integration.md#onedrive-원본) · [다운로드와 검증](transfer.md#onedrive-원본-처리) · [자동 시험](explorer-sandbox.md)
+
+- [x] OneDrive에 동기화한 원본에서 일반 로컬 폴더로 복사한다. 내려받은 파일은 즉시 복사하고 온라인 전용 파일은 충돌 결정을 마친 뒤 내려받는다. 건너뛴 파일은 내려받지 않는다.
+- [x] 현재 파일의 다운로드와 전체 복사 진행률을 별도로 표시한다. 내려받은 용량과 대기 시간은 복사 속도에서 제외한다.
+- [x] 복사 전 원본 ID와 메타데이터를 다시 확인한다. OneDrive 사본은 일반 검증 설정과 무관하게 본문과 추가 스트림까지 대조한다.
+- [x] OneDrive 원본이 하나라도 포함된 이동과 OneDrive 대상 작업은 탐색기에 맡긴다. 명령줄과 앱에서 직접 요청한 경우에는 원본을 보존하고 중단한다.
+- [x] Windows Sandbox의 시험 공급자로 실제 Cloud Files 파일을 만들고, 온라인 전용·부분 다운로드·이미 내려받은 파일, 폴더 복사, 충돌 건너뛰기, 취소, 공급자 오류와 기존 대상 보존을 검사한다.
+- [x] 전체 대상·전체 기능의 디버그와 릴리스 테스트가 각각 187개 통과했다. 별도로 D·E 볼륨 간 회귀 검사 3건, 포맷과 Clippy 경고 검사도 통과했다. [전체 Sandbox 시험](benchmarks/explorer-sandbox-014.txt)은 생략 없이 통과했다.
+- [ ] 실제 개인용·회사 계정의 OneDrive 클라이언트에서 붙여넣기와 왼쪽 드래그, 오프라인 전환, 네트워크 재연결을 확인한다.
+
 ## 0.1.3 탐색기 연동 안정화
 
 [자동 시험과 재현 명령](explorer-sandbox.md) · [동일 이름 처리](guide.md#중복-파일) · [데이터 보호](safety.md)
@@ -90,7 +102,7 @@ Win32 진행 창과 설정, 최초 작업의 500ms 표시 지연을 구현했다
 
 다음 우선순위는 Windows 11에서 [동일 시험](explorer-sandbox.md)을 재실행하고 실제 다중 배율 화면과 키보드 조작을 확인하는 것이다. 오른쪽 드래그와 별도 우클릭 메뉴는 기본 붙여넣기 및 왼쪽 드래그와 구분해 기록한다.
 
-[목표 프롬프트](goal.md)와 이 문서를 함께 사용한다. 공개 버전은 [0.1.3](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.3)이다. 배포 전 `.\scripts\test-explorer.ps1 -RequireAll`로 검증하고 `.\scripts\package.ps1`로 패키지를 만든다. 이전 평가판 `target\dist\20261218-224236-798`은 동명 파일과 교체 보호 수정 `8682e37`을 포함하며 [소형 파일 회귀 시험 12건](benchmarks/regression.md)을 통과했다. 그때의 1만 개 파일 복사 시간 중앙값은 기준본 대비 HDD 2.44%, SSD 7.00% 증가했다. 2026-12-19의 범위 조정에 따라 추가 USB 회귀 시험은 보류했다.
+[목표 프롬프트](goal.md)와 이 문서를 함께 사용한다. 공개 버전은 [0.1.4](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)다. 배포 전 `.\scripts\test-explorer.ps1 -RequireAll`로 검증하고 `.\scripts\package.ps1`로 패키지를 만든다. 이전 평가판 `target\dist\20261218-224236-798`은 동명 파일과 교체 보호 수정 `8682e37`을 포함하며 [소형 파일 회귀 시험 12건](benchmarks/regression.md)을 통과했다. 그때의 1만 개 파일 복사 시간 중앙값은 기준본 대비 HDD 2.44%, SSD 7.00% 증가했다. 2026-12-19의 범위 조정에 따라 추가 USB 회귀 시험은 보류했다.
 
 [최초 비교 기록](benchmarks/matrix/README.md)에 126건의 실행, 88건의 자원 관측과 원자료 10개를 보관했다. 모든 쌍의 검증과 이번 실행이 만든 시험 폴더의 정리를 확인했다. [HDD 쓰기 완료 대기](benchmarks/hdd-flush.md)를 분리해 검사했다. 기본 설정은 유지한다. 집계 명령으로 같은 결과를 재현할 수 있어 전체 실측을 다시 시작할 필요가 없다.
 

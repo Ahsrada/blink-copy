@@ -8,6 +8,9 @@
 #![cfg(not(test))]
 #[path = "undo_probe/callbacks.rs"]
 mod callbacks;
+#[allow(dead_code)]
+#[path = "../src/cloud.rs"]
+mod cloud;
 #[path = "undo_probe/history.rs"]
 mod history;
 #[path = "undo_probe/move_safety.rs"]

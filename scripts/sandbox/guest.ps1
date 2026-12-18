@@ -1,7 +1,7 @@
 # Entrypoint for test-explorer.ps1. All data and registrations are disposable.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
-    [Parameter(Mandatory)][ValidateSet('All','Routes','Transfers','Links','Conflicts','Large')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('All','Routes','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite,
     [Parameter(Mandatory)][ValidateRange(30,3600)][int]$TimeoutSeconds,
     [switch]$Watchdog
 )
@@ -94,13 +94,13 @@ function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade')][string]$F
     $script:dll = Join-Path $product 'blink_copy_shell.dll'
     [void](New-Item -ItemType Directory -Path $product)
     $files = @($exe)
-    if ($Suite -ne 'Links') { $files += $dll }
+    if ($Suite -notin 'Links','Cloud') { $files += $dll }
     foreach ($path in $files) {
         [IO.File]::Copy((Join-Path $PSScriptRoot (Split-Path -Leaf $path)), $path)
         Write-ProbeLog "$path SHA256=$((Get-FileHash -LiteralPath $path).Hash)"
     }
     Assert-GuestPaths $exe $guestData
-    if ($Suite -eq 'Links') { return }
+    if ($Suite -in 'Links','Cloud') { return }
     $clsid = '{A87B7B76-6C8B-4417-A42B-C43D21124497}'
     $class = "Software\Classes\CLSID\$clsid"
     $script:registration = [ordered]@{
@@ -143,11 +143,48 @@ try {
     $guestData = Join-Path $env:USERPROFILE 'BlinkFixtures'
     [void](New-Item -ItemType Directory -Path $guestData)
     Install-GuestBuild BlinkRoute
+    if ($Suite -in 'All','Cloud') {
+        $test = "$PSScriptRoot\cloud-test.exe"
+        if ([IO.File]::Exists($test)) {
+            foreach ($probe in 'cloud-test.exe','shell_probe.exe') {
+                [IO.File]::Copy((Join-Path $PSScriptRoot $probe), (Join-Path $product $probe))
+            }
+            $test = Join-Path $product 'cloud-test.exe'
+            Assert-TestGuest
+            $filter = "$env:SystemRoot\System32\fltmc.exe"
+            $instances = & $filter instances -f CldFlt
+            if (!($instances -match 'C:')) {
+                $attach = & $filter attach CldFlt C:
+                Write-ProbeLog "Guest CldFlt attach $attach"
+                $instances = & $filter instances -f CldFlt
+            }
+            Write-ProbeLog "Guest CldFlt instances $instances"
+            if (!($instances -match 'C:')) { throw 'No Cloud Files minifilter on guest C:' }
+            $child = $null
+            $env:BLINK_TEST_CLOUD = '1'
+            try {
+                $log = "$guestData\cloud.log"
+                $errors = "$guestData\cloud.err"
+                $child = Start-Process -FilePath $test -ArgumentList 'cloud_provider --ignored --nocapture --test-threads=1' -WindowStyle Hidden -WorkingDirectory $guestData -RedirectStandardOutput $log -RedirectStandardError $errors -PassThru -Wait
+                $out = [IO.File]::ReadAllText($log)
+                Write-ProbeLog "$out $([IO.File]::ReadAllText($errors))"
+                if ($child.ExitCode -ne 0 -or $out -notmatch 'test result: ok\. [1-9]\d* passed') {
+                    throw "Cloud Files tests failed with code $($child.ExitCode)"
+                }
+                Write-ProbeLog 'PASS Cloud Files provider'
+            } finally {
+                Remove-Item Env:\BLINK_TEST_CLOUD
+                if ($child) { $child.Dispose() }
+            }
+        } else {
+            Write-ProbeLog 'SKIP Cloud Files probes not supplied'
+        }
+    }
     if ($Suite -in 'All','Links') {
         & "$PSScriptRoot\link-checks.ps1" -Exe $exe -WorkRoot $guestData
         Write-ProbeLog 'PASS link checks'
     }
-    if ($Suite -ne 'Links') {
+    if ($Suite -notin 'Links','Cloud') {
         Write-ProbeLog "Explorer=$((Get-Item $env:windir\explorer.exe).VersionInfo.FileVersion)"
         . "$PSScriptRoot\explorer.ps1"
         Set-GuestRegistration $true
@@ -185,7 +222,7 @@ try {
     if ($Suite -in 'All','Large') {
         & "$PSScriptRoot\large-selection.ps1"
     }
-    if ($Suite -ne 'Links') { Set-GuestRegistration $false }
+    if ($Suite -notin 'Links','Cloud') { Set-GuestRegistration $false }
     if ($Suite -in 'All','Routes') {
         # Explorer may still hold the DLL. With HKCU gone, native undo must work.
         Invoke-RouteTest Paste Copy -Fallback Disabled
@@ -208,8 +245,8 @@ try {
         Set-GuestRegistration $false
         Write-ProbeLog 'PASS re-register under a new path and use the new handler'
     }
-    if ($Suite -ne 'Links') { Set-GuestMirror $false }
-    $status = if (Select-String -LiteralPath 'C:\BlinkResult\history.log' -SimpleMatch 'SKIP ' -Quiet) {
+    if ($Suite -notin 'Links','Cloud') { Set-GuestMirror $false }
+    $status = if (Select-String -LiteralPath 'C:\BlinkResult\history.log' -Pattern '^\d{2}:\d{2}:\d{2}\.\d{3} SKIP ' -CaseSensitive -Quiet) {
         'PASS_WITH_SKIPS'
     } else { 'PASS' }
 } catch {

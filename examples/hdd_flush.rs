@@ -2,6 +2,9 @@
 //! is selected only inside this isolated example, never by the application.
 #![cfg(not(test))]
 #[allow(dead_code)]
+#[path = "../src/cloud.rs"]
+mod cloud;
+#[allow(dead_code)]
 mod common;
 #[allow(dead_code)]
 #[path = "../src/storage.rs"]
@@ -45,7 +48,7 @@ mod native {
 mod win32 {
     pub(crate) use super::native::{
         FileId, RenameError, discard, file_id, handle_id, publish_absolute, publish_new,
-        same_volume,
+        same_volume, source_info,
     };
     use super::{DIRECT, File, Ordering, Path, copy::Progress, io, native};
 

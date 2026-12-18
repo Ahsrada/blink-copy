@@ -61,23 +61,38 @@ pub fn file_id(path: &Path) -> io::Result<FileId> {
     id_for_handle(file.as_raw_handle())
 }
 
-fn id_for_handle(handle: RawHandle) -> io::Result<FileId> {
+fn information(handle: RawHandle) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // The owning File or CopyFile2 callback keeps this handle open.
     if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
+    Ok(info)
+}
+
+fn id_for_handle(handle: RawHandle) -> io::Result<FileId> {
+    let info = information(handle)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "재분석 지점은 지원하지 않습니다.",
         ));
     }
-    Ok(FileId(
+    Ok(identity(info))
+}
+
+// Only an authenticated source placeholder may bypass the general reparse ban.
+pub(crate) fn source_info(path: &Path, file: &File) -> io::Result<(FileId, crate::cloud::State)> {
+    let state = crate::cloud::classify(path, file)?;
+    Ok((identity(information(file.as_raw_handle())?), state))
+}
+
+fn identity(info: BY_HANDLE_FILE_INFORMATION) -> FileId {
+    FileId(
         info.dwVolumeSerialNumber,
         info.nFileIndexHigh,
         info.nFileIndexLow,
-    ))
+    )
 }
 
 pub(crate) struct Context<'a> {

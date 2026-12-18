@@ -79,6 +79,14 @@ impl PartialEq for Name {
 impl Eq for Name {}
 
 pub(crate) fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
+    // An ordinary parent selection must never feed a nested sync root into
+    // the unverified worker pipeline, even when the root has no reparse tag.
+    if metadata.is_dir() && crate::cloud::in_onedrive(path) {
+        return Err(at(
+            path,
+            Error::new(ErrorKind::Unsupported, "OneDrive 폴더를 따로 선택하세요."),
+        ));
+    }
     let excluded = FILE_ATTRIBUTE_REPARSE_POINT
         | FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -96,6 +104,13 @@ pub(crate) fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
 }
 
 pub(crate) fn checked_root(path: &Path) -> io::Result<PathBuf> {
+    checked_path(path, supported)
+}
+
+pub(crate) fn checked_path(
+    path: &Path,
+    validate: impl Fn(&Path, &Metadata) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let full = path::absolute(path)?;
     let mut components = full.components();
     if !matches!(components.next(), Some(Component::Prefix(p)) if matches!(p.kind(),
@@ -118,7 +133,7 @@ pub(crate) fn checked_root(path: &Path) -> io::Result<PathBuf> {
         current.push(part);
         if !matches!(part, Component::Prefix(_)) {
             let meta = fs::symlink_metadata(&current).map_err(|e| at(&current, e))?;
-            supported(&current, &meta)?;
+            validate(&current, &meta)?;
         }
     }
     fs::canonicalize(&full).map_err(|e| at(path, e))
@@ -170,12 +185,22 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
     for input in sources {
         state.check()?;
         let source = checked_root(input)?;
+        if crate::cloud::in_onedrive(&source) {
+            return Err(at(
+                input,
+                Error::new(
+                    ErrorKind::Unsupported,
+                    "OneDrive 원본의 실제 경로를 선택하세요.",
+                ),
+            ));
+        }
         let metadata = fs::symlink_metadata(&source)?;
         supported(&source, &metadata)?;
         let name = source
             .file_name()
             .ok_or_else(|| at(input, Error::from(ErrorKind::InvalidInput)))?;
         let target = dest.join(name);
+        local_target(&target)?;
         if metadata.is_dir() {
             // Volume and file IDs also catch different case, short names and aliases.
             if parents.is_empty() {
@@ -342,9 +367,29 @@ pub(crate) struct Destination {
 
 pub(crate) type Directory = (fs::ReadDir, PathBuf, File, File);
 
+pub(crate) fn local_target(path: &Path) -> io::Result<()> {
+    if crate::cloud::in_onedrive(path) {
+        return Err(at(
+            path,
+            Error::new(
+                ErrorKind::Unsupported,
+                "OneDrive로 복사하거나 이동할 때는 탐색기를 사용하세요.",
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn destination_root(path: &Path) -> io::Result<PathBuf> {
+    local_target(path)?;
+    let path = checked_root(path)?;
+    local_target(&path)?;
+    Ok(path)
+}
+
 impl Destination {
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let path = checked_root(path)?;
+        let path = destination_root(path)?;
         let guard = pin_destination(&path)?;
         Ok(Self {
             id: win32::handle_id(&guard)?,
@@ -452,6 +497,7 @@ impl Destination {
                         ));
                     }
                     let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
+                    local_target(&item.target)?;
                     fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
                     let target_guard = pin_destination(&item.target)?;
                     stack.push((entries, item.target, source_guard, target_guard));

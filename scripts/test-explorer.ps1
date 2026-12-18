@@ -11,7 +11,8 @@ An explicit -BuildDir must contain blink-copy.exe and blink_copy_shell.dll. The 
 defaults to examples\undo_probe.exe under that directory. -PrepareOnly stages
 the files and validates the configuration without launching Windows Sandbox.
 -Suite Links only needs the CLI. -SafetyProbePath optionally supplies the
-compiled safety_cli test binary for All and Links. -TimeoutSeconds is the
+compiled safety_cli test binary for All and Links. For Cloud, an explicit
+-BuildDir also needs -CloudProbePath and -ShellProbePath (the two test binaries). -TimeoutSeconds is the
 guest's test budget, excluding startup and shutdown.
 Only the run's new result directory is writable by the guest. All registration,
 Explorer input, test data and shutdown commands run inside the guest.
@@ -21,7 +22,9 @@ param(
     [string]$BuildDir,
     [string]$ProbePath,
     [string]$SafetyProbePath,
-    [ValidateSet('All','Routes','Transfers','Links','Conflicts','Large')][string]$Suite = 'All',
+    [string]$CloudProbePath,
+    [string]$ShellProbePath,
+    [ValidateSet('All','Routes','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite = 'All',
     [ValidateRange(30,3600)][int]$TimeoutSeconds = 300,
     [switch]$RequireAll,
     [switch]$PrepareOnly
@@ -70,6 +73,20 @@ if (!$BuildDir) {
             if ($probes.Count -ne 1) { throw 'Could not identify the safety_cli test binary' }
             $SafetyProbePath = $probes[0]
         }
+        if ($Suite -in 'All','Cloud' -and (!$CloudProbePath -or !$ShellProbePath)) {
+            $output = & .\rust.cmd cargo test --frozen --release --target-dir target\candidate --features desktop --bin blink-copy --lib --no-run --message-format=json
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Cloud Files tests' }
+            $tests = @{}
+            foreach ($line in $output) {
+                $artifact = $line | ConvertFrom-Json
+                if ($artifact.reason -eq 'compiler-artifact' -and $artifact.profile.test -and $artifact.executable) {
+                    $tests[$artifact.target.name] = $artifact.executable
+                }
+            }
+            if (!$CloudProbePath) { $CloudProbePath = $tests['blink-copy'] }
+            if (!$ShellProbePath) { $ShellProbePath = $tests['blink_copy_shell'] }
+            if (!$CloudProbePath -or !$ShellProbePath) { throw 'Missing Cloud Files test executable' }
+        }
         # Build the product last, with the same feature set as package.ps1.
         # Compiling examples in this command would unify dev-dependency features.
         & .\rust.cmd cargo build --frozen --release --target-dir target\candidate --bin blink-copy --lib --features desktop
@@ -79,7 +96,7 @@ if (!$BuildDir) {
 
 $artifacts = @{ 'blink-copy.exe' = Get-OrdinaryFile (Join-Path $BuildDir 'blink-copy.exe') }
 $scripts = @('guest.ps1')
-if ($Suite -ne 'Links') {
+if ($Suite -notin 'Links','Cloud') {
     $scripts += 'explorer.ps1'
     $artifacts['blink_copy_shell.dll'] = Get-OrdinaryFile (Join-Path $BuildDir 'blink_copy_shell.dll')
 }
@@ -89,6 +106,12 @@ if ($Suite -in 'All','Routes','Transfers') {
 }
 if ($SafetyProbePath -and $Suite -in 'All','Links') {
     $artifacts['safety_cli.exe'] = Get-OrdinaryFile $SafetyProbePath
+}
+if ($Suite -in 'All','Cloud') {
+    if ($CloudProbePath -and $ShellProbePath) {
+        $artifacts['cloud-test.exe'] = Get-OrdinaryFile $CloudProbePath
+        $artifacts['shell_probe.exe'] = Get-OrdinaryFile $ShellProbePath
+    } elseif ($Suite -eq 'Cloud') { throw 'Specify -CloudProbePath and -ShellProbePath with -BuildDir' }
 }
 if ($Suite -in 'All','Routes') { $scripts += 'routes.ps1' }
 if ($Suite -in 'All','Routes','Conflicts','Transfers') { $scripts += 'conflicts.ps1' }

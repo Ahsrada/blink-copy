@@ -108,7 +108,7 @@ controls! {
     Retry: Button = "실패 항목 재시도",
     Close: Button = "닫기",
     Verify: Check = "복사 후 파일 내용 검증",
-    VerifyNote: Text = "추가 스트림도 검사합니다. 드라이브 간 이동은 항상 검증합니다.",
+    VerifyNote: Text = "OneDrive 복사와 드라이브 간 이동은 추가 스트림까지 항상 검증합니다.",
     ThemeLabel: Label = "화면 테마",
     Theme: Combo = "",
     Session: Text = "저장하면 다음 실행에도 테마와 검증 설정을 유지합니다.",
@@ -688,7 +688,7 @@ impl Window {
     }
 
     pub(super) fn set_plot(&self, samples: &[history::Sample], s: &Snapshot) {
-        if graph::update(samples, s.status, view::position(s)) {
+        if graph::update(samples, s.status, view::position(s), s.download.is_some()) {
             unsafe {
                 InvalidateRect(self.handle(Id::Graph), null(), 0);
             }
@@ -755,6 +755,7 @@ impl Window {
                 let font = match kind {
                     Kind::Head => fonts.1,
                     Kind::Label => fonts.2,
+                    _ if matches!(id, Id::Current | Id::FileRate) => fonts.4,
                     Kind::Check if id.is_toggle() => fonts.2,
                     _ => fonts.0,
                 };
@@ -791,15 +792,7 @@ impl Window {
             }
         }
         let font = if enabled { self.fonts.4 } else { self.fonts.0 };
-        for id in [
-            Id::From,
-            Id::To,
-            Id::Source,
-            Id::Target,
-            Id::Current,
-            Id::FileRate,
-            Id::Timing,
-        ] {
+        for id in [Id::From, Id::To, Id::Source, Id::Target, Id::Timing] {
             self.send(id, WM_SETFONT, font as usize, 1);
         }
         self.detail_style = Some(enabled);

@@ -1,5 +1,8 @@
 //! Small independent phase probe. Uses exclusively created test directories only.
 #![cfg(not(test))]
+#[allow(dead_code)]
+#[path = "../src/cloud.rs"]
+mod cloud;
 #[path = "stages/slots.rs"]
 mod slots;
 #[allow(dead_code)]

@@ -1,5 +1,6 @@
 //! Only read the shell operation's own data object. The clipboard can describe
 //! an unrelated job and must never be used to infer drop inputs.
+use crate::cloud;
 use std::{
     ffi::{OsString, c_void},
     fs::File,
@@ -19,8 +20,8 @@ use windows_sys::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
             FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_FLAG_BACKUP_SEMANTICS, GetDriveTypeW, GetFileAttributesW,
-            GetFileInformationByHandle, INVALID_FILE_ATTRIBUTES,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+            GetDriveTypeW, GetFileAttributesW, GetFileInformationByHandle, INVALID_FILE_ATTRIBUTES,
         },
         System::{
             Com::{DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL},
@@ -260,10 +261,11 @@ fn drive(path: &Path) -> Option<u8> {
     Some(letter.to_ascii_uppercase())
 }
 
-fn ordinary(
+fn inspect(
     path: &Path,
     drives: &mut u32,
     previous: Option<&Path>,
+    accounts: Option<&cloud::Accounts>,
     start: Instant,
 ) -> Option<bool> {
     let letter = drive(path)?;
@@ -286,30 +288,41 @@ fn ordinary(
         let mut folder = PathBuf::new();
         for part in parent.components() {
             folder.push(part);
-            if !matches!(part, Component::Prefix(_)) && !directory(&folder, start)? {
+            if !matches!(part, Component::Prefix(_)) && !directory(&folder, accounts, start)? {
                 return None;
             }
         }
     }
-    directory(path, start)
+    directory(path, accounts, start)
 }
 
-fn directory(path: &Path, start: Instant) -> Option<bool> {
+fn directory(path: &Path, accounts: Option<&cloud::Accounts>, start: Instant) -> Option<bool> {
     if start.elapsed() > SELECTION_BUDGET {
         return None;
     }
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let attr = unsafe { GetFileAttributesW(wide.as_ptr()) };
-    if attr == INVALID_FILE_ATTRIBUTES
-        || attr
-            & (FILE_ATTRIBUTE_DEVICE
-                | FILE_ATTRIBUTE_REPARSE_POINT
-                | FILE_ATTRIBUTE_OFFLINE
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN
-                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
-            != 0
-    {
+    if attr == INVALID_FILE_ATTRIBUTES || attr & FILE_ATTRIBUTE_DEVICE != 0 {
         return None;
+    }
+    if attr
+        & (FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
+    {
+        let accounts = accounts?;
+        // No read access, enumeration, hydration or following a reparse point
+        // in Explorer. The EXE revalidates all metadata before copying.
+        let file = File::options()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?;
+        if accounts.classify(path, &file).ok()? == cloud::State::Local {
+            return None;
+        }
     }
     Some(attr & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
@@ -344,7 +357,7 @@ fn cross_volume_move(
     let Some(target) = lookup(dest) else {
         return false;
     };
-    // ordinary() excludes reparse points. A regular selection
+    // Moves exclude reparse points. A regular selection
     // from one folder therefore needs just one source directory lookup.
     let mut previous = None;
     for source in sources {
@@ -379,7 +392,7 @@ unsafe fn extract_since(
     data: Ptr,
     start: Instant,
 ) -> Option<(Vec<PathBuf>, PathBuf, Effects)> {
-    if folder.is_null() || data.is_null() {
+    if folder.is_null() || data.is_null() || start.elapsed() > SELECTION_BUDGET {
         return None;
     }
     let mut buffer = vec![0u16; MAX_PATH_UNITS + 1];
@@ -397,7 +410,8 @@ unsafe fn extract_since(
     let len = buffer.iter().position(|u| *u == 0)?;
     let dest = PathBuf::from(OsString::from_wide(&buffer[..len]));
     let mut drives = 0;
-    if !ordinary(&dest, &mut drives, None, start)? {
+    let accounts = cloud::Accounts::load();
+    if accounts.contains(&dest) || !inspect(&dest, &mut drives, None, None, start)? {
         return None;
     }
     let object = Data(data);
@@ -422,9 +436,15 @@ unsafe fn extract_since(
     let mut previous = None;
     for src in &sources {
         let parent = src.parent()?;
+        // An ordinary, downloaded file under a sync root is still managed.
+        // For mixed selections the shell must retain the whole Move.
+        let onedrive = accounts.contains(src).then_some(&accounts);
+        if onedrive.is_some() {
+            effects = effects.without_move()?;
+        }
         if start.elapsed() > SELECTION_BUDGET
             || parent.as_os_str().eq_ignore_ascii_case(dest.as_os_str())
-            || (ordinary(src, &mut drives, previous, start)? && dest.starts_with(src))
+            || (inspect(src, &mut drives, previous, onedrive, start)? && dest.starts_with(src))
         {
             return None;
         }
@@ -526,7 +546,7 @@ mod tests {
         );
     }
 
-    fn shell_selection(dest: &Path, mixed_with: Option<&Path>) -> Option<Effects> {
+    fn shell_selection(source: &Path, dest: &Path, mixed_with: Option<&Path>) -> Option<Effects> {
         use std::ptr::null_mut;
         use windows_sys::{
             Win32::{
@@ -549,8 +569,6 @@ mod tests {
             bind:
                 unsafe extern "system" fn(Ptr, Ptr, *const GUID, *const GUID, *mut Ptr) -> HRESULT,
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let source = root.join("Cargo.toml");
         let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
         let (mut pidl, mut item, mut data) = (null_mut(), null_mut(), null_mut());
         // SAFETY: all returned objects live on this test's STA until extraction
@@ -566,7 +584,7 @@ mod tests {
                 // immediately after IUnknown. Use actual absolute PIDLs from
                 // both drives without publishing anything to the clipboard.
                 let mut ids = [null_mut(); 2];
-                for (path, id) in [extra, &source].into_iter().zip(&mut ids) {
+                for (path, id) in [extra, source].into_iter().zip(&mut ids) {
                     assert_eq!(
                         SHParseDisplayName(wide(path).as_ptr(), null_mut(), id, 0, null_mut()),
                         S_OK
@@ -583,7 +601,7 @@ mod tests {
             } else {
                 assert_eq!(
                     SHCreateItemFromParsingName(
-                        wide(&source).as_ptr(),
+                        wide(source).as_ptr(),
                         null_mut(),
                         &ITEM,
                         &mut item
@@ -603,13 +621,10 @@ mod tests {
             let cida = object.read(id, MAX_BYTES).unwrap();
             if let Some(extra) = mixed_with {
                 let files = paths(&object.read(CF_HDROP, MAX_BYTES).unwrap()).unwrap();
-                assert_eq!(files, [extra.to_owned(), source.clone()]);
+                assert_eq!(files, [extra, source]);
                 assert_eq!(dword(&cida, 0), Some(2));
-                assert!(!cross_volume_move(&files, dest, Instant::now(), volume));
             }
-            assert!(
-                matching_selection(&cida, &[root.join("Cargo.lock")], Instant::now()).is_none()
-            );
+            assert!(matching_selection(&cida, &[dest.join("wrong")], Instant::now()).is_none());
             IUnknown_AtomicRelease(&mut data);
             IUnknown_AtomicRelease(&mut item);
             CoTaskMemFree(pidl.cast());
@@ -618,7 +633,7 @@ mod tests {
         };
         let (files, folder, effects) = selection?;
         if let Some(extra) = mixed_with {
-            assert_eq!(files, [extra.to_owned(), source]);
+            assert_eq!(files, [extra, source]);
         } else {
             assert_eq!(files, [source]);
         }
@@ -631,9 +646,62 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dest = root.join("src");
         assert_eq!(volume(&dest).unwrap(), volume(root).unwrap());
-        let effects = shell_selection(&dest, None).unwrap();
+        let effects = shell_selection(&root.join("Cargo.toml"), &dest, None).unwrap();
         assert!(effects.accepts(false));
         assert!(!effects.accepts(true));
+    }
+
+    fn cloud_selection(source: &Path, dest: &Path) {
+        let sync_root = source.parent().unwrap();
+        let local = sync_root.with_file_name("local.bin");
+        File::create_new(&local).unwrap();
+        let single = shell_selection(source, dest, None);
+        let mixed = shell_selection(source, dest, Some(&local));
+        let folder = shell_selection(sync_root, dest, None);
+        let target = shell_selection(&local, sync_root, None);
+        std::fs::remove_file(local).unwrap();
+        for (kind, effects) in [("file", single), ("mixed", mixed), ("folder", folder)] {
+            assert_eq!(effects, Some(Effects(DROPEFFECT_COPY)), "{kind}");
+        }
+        assert!(target.is_none());
+    }
+
+    #[test]
+    fn plain_files_in_a_configured_root_are_copy_only() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("shell-cloud-{}", std::process::id()));
+        let root = base.join("source");
+        let dest = base.join("dest");
+        let source = root.join("file.bin");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&dest).unwrap();
+        File::create_new(&source).unwrap();
+        cloud::set_test_root(&root);
+        cloud_selection(&source, &dest);
+        std::fs::remove_file(source).unwrap();
+        for dir in [root, dest, base] {
+            std::fs::remove_dir(dir).unwrap();
+        }
+    }
+
+    // The guest provider passes its own root only to this child. Exercise the
+    // product shell parser with real PIDLs and IDataObjects, without a drop.
+    #[test]
+    #[ignore = "requires the live provider in scripts/test-explorer.ps1 -Suite Cloud"]
+    fn shell_cloud_probe() {
+        assert_eq!(std::env::var("BLINK_TEST_CLOUD").as_deref(), Ok("1"));
+        assert_eq!(
+            std::env::var("USERNAME").as_deref(),
+            Ok("WDAGUtilityAccount")
+        );
+        let source = PathBuf::from(std::env::var_os("BLINK_TEST_SRC").unwrap());
+        let dest = PathBuf::from(std::env::var_os("BLINK_TEST_DEST").unwrap());
+        assert_eq!(source.parent().unwrap().parent(), dest.parent());
+        cloud::expose_placeholders();
+        assert!(cloud::in_onedrive(&source));
+        cloud_selection(&source, &dest);
     }
 
     #[test]
@@ -642,11 +710,29 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dest = PathBuf::from(std::env::var_os("BLINK_TEST_DEST").unwrap());
         assert_ne!(volume(root).unwrap(), volume(&dest).unwrap());
-        let effects = shell_selection(&dest, None).unwrap();
+        let source = root.join("Cargo.toml");
+        let effects = shell_selection(&source, &dest, None).unwrap();
         assert!(effects.accepts(false));
         assert!(effects.accepts(true));
-        let mixed = shell_selection(&root.join("src"), Some(&dest));
+        let mixed = shell_selection(&source, &root.join("src"), Some(&dest));
         assert!(mixed.is_none_or(|effects| !effects.accepts(true)));
+        assert!(!cross_volume_move(
+            &[dest.clone(), source.clone()],
+            &root.join("src"),
+            Instant::now(),
+            volume,
+        ));
+
+        // On this route ordinary sources would be eligible for Move. One
+        // managed folder must instead leave the whole Move with Explorer.
+        let managed = root.join("docs");
+        cloud::set_test_root(&managed);
+        for effects in [
+            shell_selection(&managed, &dest, None),
+            shell_selection(&source, &dest, Some(&managed)),
+        ] {
+            assert_eq!(effects, Some(Effects(DROPEFFECT_COPY)));
+        }
     }
 
     fn block(names: &str) -> Vec<u8> {

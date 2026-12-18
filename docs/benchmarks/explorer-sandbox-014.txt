@@ -1,0 +1,211 @@
+05:58:13.646 Suite=All run=661261ad321149678adffdbf70a5d39b OS=10.0.19041.0
+05:58:13.943 C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe SHA256=7F403F15E96E9256E5EE3026F96AC6F13D57EA67BC52BA7C227A10DC5E3B3D2B
+05:58:13.943 C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll SHA256=AD00C085FFD7402A4D4BC95CEFF85810108EC60ABF27D57126F9F8F08DA46A5E
+05:58:14.208 Guest CldFlt attach  ATTACH successful... Instance Name: CldFlt
+05:58:14.224 Guest CldFlt instances  Instances for CldFlt filter:  Volume Name                              Altitude        Instance Name       Frame  VlStatus -------------------------------------  ------------  ----------------------  -----  -------- C:                                        180451     CldFlt                    0
+05:58:16.283
+running 1 test
+test transfer::cloud_tests::cloud_provider ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 137 filtered out; finished in 1.27s
+
+ Cloud Files fixture C:\blink-cloud-d9e0aea61cd1ae89
+Creating placeholder online.bin
+Probing shell selection
+Copy Skip ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\online.bin"]
+Copy Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\online.bin"]
+Observed download 65536/9437221 with (0, 0) copy bytes
+Probing shell selection
+Copy Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\online.bin"]
+Move Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\online.bin"]
+Creating placeholder partial.bin
+Copy Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\partial.bin"]
+After 64 KiB prefetch, download took 5.4338ms
+Creating placeholder protected.bin
+Copy Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\protected.bin"]
+Copy Overwrite ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\protected.bin"]
+cancel drained before provider resumed: true
+Observed download 0/9437221 with (0, 0) copy bytes
+Creating placeholder other.bin
+Creating placeholder folder
+Creating placeholder folder/local.bin
+Creating placeholder folder/remote.bin
+Copy Refuse ["C:\\blink-cloud-d9e0aea61cd1ae89\\source\\other.bin", "C:\\blink-cloud-d9e0aea61cd1ae89\\source\\folder"]
+Creating placeholder cli.bin
+
+05:58:16.283 PASS Cloud Files provider
+05:58:16.486 PASS copy refused file and directory symlinks, linked ancestors, junctions and linked overwrite targets.
+05:58:16.596 PASS move refused file and directory symlinks, linked ancestors, junctions and linked overwrite targets.
+05:58:16.783 running 2 tests
+test refuses_file_and_directory_symlinks_including_ancestors ... ok
+test symlink_created_during_copy_is_neither_followed_nor_replaced ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.08s
+05:58:16.783 PASS both Rust symlink tests including a link created while the copy was in flight.
+05:58:16.783 PASS link checks
+05:58:16.799 Explorer=10.0.19041.6159 (WinBuild.160101.0800)
+05:58:20.194 Blink launches for default-copy enable = 1 (baseline 0, expected 1)
+05:58:20.215 PASS default-copy enable verified all four guest HKCU keys
+05:58:21.255 Guest-only HKLM mirror enabled=True
+05:58:21.271 Starting same-volume Paste Copy batch=False fallback=[]
+05:58:21.534 Prior Windows move reverted=False
+05:58:24.146 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-1948-1797627501381162400\from ^c
+05:58:24.896 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-1948-1797627501381162400\to ^v
+05:58:25.630 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:58:26.349 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-1948-1797627501381162400\to ^z
+05:58:27.068 Prior Windows move reverted=True
+05:58:28.146 Blink launches for same-volume Paste Copy batch=False fallback=[] = 1 (baseline 1, expected 1)
+05:58:28.146 PASS same-volume Paste Copy batch=False fallback=[]
+05:58:28.153 Starting same-volume Paste Move batch=False fallback=[]
+05:58:28.271 Prior Windows move reverted=False
+05:58:30.458 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4896-1797627508180778200\from ^x
+05:58:31.068 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4896-1797627508180778200\to ^v
+05:58:31.771 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:58:32.486 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4896-1797627508180778200\to ^z
+05:58:33.192 Prior Windows move reverted=False
+05:58:33.796 Blink launches for same-volume Paste Move batch=False fallback=[] = 0 (baseline 2, expected 0)
+05:58:33.796 PASS same-volume Paste Move batch=False fallback=[]
+05:58:33.796 Starting same-volume Drag Copy batch=False fallback=[]
+05:58:33.958 Prior Windows move reverted=False
+05:58:37.224 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4752-1797627513830637600\from\route.txt -> C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4752-1797627513830637600\to modifier=Ctrl
+05:58:38.896 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:58:39.614 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4752-1797627513830637600 ^z
+05:58:40.317 Prior Windows move reverted=True
+05:58:40.927 Blink launches for same-volume Drag Copy batch=False fallback=[] = 1 (baseline 2, expected 1)
+05:58:40.927 PASS same-volume Drag Copy batch=False fallback=[]
+05:58:40.931 Starting same-volume Drag Move batch=False fallback=[]
+05:58:41.224 Prior Windows move reverted=False
+05:58:44.067 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5184-1797627520965497800\from\route.txt -> C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5184-1797627520965497800\to modifier=None
+05:58:45.739 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:58:46.442 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5184-1797627520965497800 ^z
+05:58:47.161 Prior Windows move reverted=False
+05:58:47.771 Blink launches for same-volume Drag Move batch=False fallback=[] = 0 (baseline 3, expected 0)
+05:58:47.771 PASS same-volume Drag Move batch=False fallback=[]
+05:58:47.775 Starting same-volume Paste Copy batch=True fallback=[]
+05:58:47.896 Prior Windows move reverted=False
+05:58:50.114 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5368-1797627527802682300\from ^c
+05:58:50.724 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5368-1797627527802682300\to ^v
+05:58:51.505 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=True
+05:58:52.224 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5368-1797627527802682300\to ^z
+05:58:52.927 Prior Windows move reverted=True
+05:58:54.005 Blink launches for same-volume Paste Copy batch=True fallback=[] = 1 (baseline 3, expected 1)
+05:58:54.005 PASS same-volume Paste Copy batch=True fallback=[]
+05:58:54.005 Starting same-volume Paste Copy batch=False fallback=[SourceJunction]
+05:58:54.146 Prior Windows move reverted=False
+05:58:56.302 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5528-1797627534039090800-junction\from ^c
+05:58:56.911 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5528-1797627534039090800\to ^v
+05:58:57.630 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:58:58.333 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5528-1797627534039090800\to ^z
+05:58:59.036 Prior Windows move reverted=False
+05:58:59.649 Blink launches for same-volume Paste Copy batch=False fallback=[SourceJunction] = 0 (baseline 4, expected 0)
+05:58:59.649 PASS same-volume Paste Copy batch=False fallback=[SourceJunction]
+05:58:59.660 Starting same-volume Paste Copy batch=False fallback=[TargetJunction]
+05:58:59.802 Prior Windows move reverted=False
+05:59:01.974 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797627539689089400\from ^c
+05:59:02.577 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797627539689089400-junction\to ^v
+05:59:03.302 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:59:04.002 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797627539689089400-junction\to ^z
+05:59:04.708 Prior Windows move reverted=False
+05:59:05.317 Blink launches for same-volume Paste Copy batch=False fallback=[TargetJunction] = 0 (baseline 4, expected 0)
+05:59:05.317 PASS same-volume Paste Copy batch=False fallback=[TargetJunction]
+05:59:05.317 Starting same-volume Paste Copy batch=False fallback=[MissingOwner]
+05:59:05.474 Prior Windows move reverted=False
+05:59:07.677 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5760-1797627545359190800\from ^c
+05:59:08.283 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5760-1797627545359190800\to ^v
+05:59:09.005 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+05:59:09.708 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5760-1797627545359190800\to ^z
+05:59:10.411 Prior Windows move reverted=False
+05:59:11.021 Blink launches for same-volume Paste Copy batch=False fallback=[MissingOwner] = 0 (baseline 4, expected 0)
+05:59:11.021 PASS same-volume Paste Copy batch=False fallback=[MissingOwner]
+05:59:13.317 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-687c1b9b58e14a8e86d46251b106fef8\from ^c
+05:59:13.943 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-687c1b9b58e14a8e86d46251b106fef8\to ^v
+05:59:15.083 Conflict prompt executable=C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe
+05:59:15.099 PASS Copy Resolve copied both independent files and kept three originals before any answer.
+05:59:17.023 Blink launches for Copy Resolve = 1 (baseline 4, expected 1)
+05:59:17.025 PASS conflict Copy Resolve verified all source and destination files and streams.
+05:59:19.333 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-0138073a19bb409898f640c8cfe6deaa\from ^c
+05:59:19.942 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-0138073a19bb409898f640c8cfe6deaa\to ^v
+05:59:20.755 Conflict prompt executable=C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe
+05:59:20.755 PASS Copy Cancel copied both independent files and kept three originals before any answer.
+05:59:23.056 Blink launches for Copy Cancel = 1 (baseline 5, expected 1)
+05:59:23.058 PASS conflict Copy Cancel verified all source and destination files and streams.
+05:59:23.146 Guest volume IDs: local=551972664 result=376324867
+05:59:23.151 Cross-volume CutPaste starting
+05:59:23.284 Prior Windows move reverted=False
+05:59:25.302 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5388-1797627563181309700\cross-source ^x
+05:59:25.911 Explorer C:\BlinkResult\volume-5168995ebb7944a1a95e4f90a7ea6e1e\Blink-CutPaste\to ^v
+05:59:27.286 Explorer C:\BlinkResult\volume-5168995ebb7944a1a95e4f90a7ea6e1e\Blink-CutPaste\to ^z
+05:59:28.005 Prior Windows move reverted=True
+05:59:29.239 Blink launches for CutPaste = 1 (baseline 6, expected 1)
+05:59:29.239 PASS cross-volume CutPaste preserved both files and streams; Ctrl+Z undid the prior Explorer move.
+05:59:29.244 Cross-volume ShiftDrag starting
+05:59:29.380 Prior Windows move reverted=False
+05:59:31.974 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5488-1797627569276543800\cross-source\tree -> C:\BlinkResult\volume-5168995ebb7944a1a95e4f90a7ea6e1e\Blink-ShiftDrag\to modifier=Shift
+05:59:34.333 Explorer C:\BlinkResult\volume-5168995ebb7944a1a95e4f90a7ea6e1e\Blink-ShiftDrag ^z
+05:59:35.036 Prior Windows move reverted=True
+05:59:35.646 Blink launches for ShiftDrag = 1 (baseline 7, expected 1)
+05:59:35.646 PASS cross-volume ShiftDrag preserved both files and streams; Ctrl+Z undid the prior Explorer move.
+05:59:38.130 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-ad1e9cef639148fa957749984ccd6a8b\from ^x
+05:59:38.786 Explorer C:\BlinkResult\volume-5168995ebb7944a1a95e4f90a7ea6e1e\cancel ^v
+05:59:39.505 Conflict prompt executable=C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe
+05:59:39.614 PASS Move Cancel copied both independent files and kept three originals before any answer.
+05:59:41.675 Blink launches for Move Cancel = 1 (baseline 8, expected 1)
+05:59:41.677 PASS conflict Move Cancel verified all source and destination files and streams.
+05:59:41.685 Preparing 10000 small files for one Explorer selection.
+05:59:45.099 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\large-selection\from ^a
+05:59:45.755 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\large-selection\from ^c
+05:59:47.661 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\large-selection\to ^v
+06:00:00.161 PASS 10000 selected files copied with exact names and bytes, route=Blink Copy, Blink launches=1
+06:00:02.864 Blink launches for default-copy disable = 1 (baseline 10, expected 1)
+06:00:02.864 PASS default-copy disable verified all four guest HKCU keys
+06:00:02.864 Starting same-volume Paste Copy batch=False fallback=[Disabled]
+06:00:02.974 Prior Windows move reverted=False
+06:00:04.989 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6044-1797627602892086800\from ^c
+06:00:05.646 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6044-1797627602892086800\to ^v
+06:00:06.364 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=False
+06:00:07.067 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6044-1797627602892086800\to ^z
+06:00:07.771 Prior Windows move reverted=False
+06:00:08.380 Blink launches for same-volume Paste Copy batch=False fallback=[Disabled] = 0 (baseline 11, expected 0)
+06:00:08.380 PASS same-volume Paste Copy batch=False fallback=[Disabled]
+06:00:09.396 Guest-only HKLM mirror enabled=False
+06:00:11.427 Blink launches for default-copy enable = 1 (baseline 11, expected 1)
+06:00:11.427 PASS default-copy enable verified all four guest HKCU keys
+06:00:12.442 Guest-only HKLM mirror enabled=True
+06:00:12.442 Starting same-volume Paste Copy batch=False fallback=[]
+06:00:12.552 Prior Windows move reverted=False
+06:00:14.661 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4336-1797627612468176700\from ^c
+06:00:15.275 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4336-1797627612468176700\to ^v
+06:00:16.036 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=True
+06:00:16.739 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4336-1797627612468176700\to ^z
+06:00:17.442 Prior Windows move reverted=True
+06:00:18.364 Blink launches for same-volume Paste Copy batch=False fallback=[] = 1 (baseline 12, expected 1)
+06:00:18.364 PASS same-volume Paste Copy batch=False fallback=[]
+06:00:20.411 Blink launches for default-copy disable = 1 (baseline 13, expected 1)
+06:00:20.411 PASS default-copy disable verified all four guest HKCU keys
+06:00:20.411 PASS disable and re-register in the same Explorer session
+06:00:21.427 Guest-only HKLM mirror enabled=False
+06:00:21.427 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=7F403F15E96E9256E5EE3026F96AC6F13D57EA67BC52BA7C227A10DC5E3B3D2B
+06:00:21.427 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=AD00C085FFD7402A4D4BC95CEFF85810108EC60ABF27D57126F9F8F08DA46A5E
+06:00:23.474 Blink launches for default-copy enable = 1 (baseline 14, expected 1)
+06:00:23.474 PASS default-copy enable verified all four guest HKCU keys
+06:00:24.474 Guest-only HKLM mirror enabled=True
+06:00:24.474 Starting same-volume Paste Copy batch=False fallback=[]
+06:00:24.583 Prior Windows move reverted=False
+06:00:26.599 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797627624500149500\from ^c
+06:00:27.212 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797627624500149500\to ^v
+06:00:27.989 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll] new Blink process observed=True
+06:00:28.692 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797627624500149500\to ^z
+06:00:29.411 Prior Windows move reverted=True
+06:00:30.489 Blink launches for same-volume Paste Copy batch=False fallback=[] = 1 (baseline 15, expected 1)
+06:00:30.489 PASS same-volume Paste Copy batch=False fallback=[]
+06:00:33.021 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-cad6878c3cb3452aa29cb7b0484cd93a\from ^c
+06:00:33.630 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\conflicts-cad6878c3cb3452aa29cb7b0484cd93a\to ^v
+06:00:34.427 Conflict prompt executable=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe
+06:00:34.427 PASS Copy Cancel copied both independent files and kept three originals before any answer.
+06:00:36.727 Blink launches for Copy Cancel = 1 (baseline 16, expected 1)
+06:00:36.729 PASS conflict Copy Cancel verified all source and destination files and streams.
+06:00:38.802 Blink launches for default-copy disable = 1 (baseline 17, expected 1)
+06:00:38.802 PASS default-copy disable verified all four guest HKCU keys
+06:00:38.802 PASS re-register under a new path and use the new handler
+06:00:39.802 Guest-only HKLM mirror enabled=False
+06:00:39.817 END PASS

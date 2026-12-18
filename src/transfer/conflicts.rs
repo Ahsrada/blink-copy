@@ -88,7 +88,7 @@ impl<'r> Conflicts<'r> {
     ) -> io::Result<()> {
         let target = Selected::new(existing.id, &existing.meta);
         let parents = [
-            win32::file_id(item.source.parent().unwrap())?,
+            onedrive::parent_id(item.source.parent().unwrap())?,
             win32::file_id(&item.parent)?,
         ];
         let entry = Deferred {
@@ -149,8 +149,13 @@ impl<'r> Conflicts<'r> {
         let item = entry.item;
         let parents = [item.source.parent().unwrap(), &item.parent];
         let guards = pin_parents(parents)?;
-        for (parent, id) in parents.into_iter().zip(entry.parents) {
-            if win32::file_id(parent)? != id {
+        for (index, (parent, id)) in parents.into_iter().zip(entry.parents).enumerate() {
+            let actual = if index == 0 {
+                onedrive::parent_id(parent)?
+            } else {
+                win32::file_id(parent)?
+            };
+            if actual != id {
                 return Err(issue(
                     ErrorKind::InvalidData,
                     parent,

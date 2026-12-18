@@ -54,20 +54,22 @@ impl History {
 
 impl Series {
     fn observe(&mut self, s: &Snapshot) {
+        let copying = s.elapsed.saturating_sub(s.download_elapsed);
         if s.status != Status::Running {
             // Meter resets on resume. Keep the graph, but wait for a fresh
             // measurement instead of plotting the reset value.
-            self.interval_start = self.interval_start.max(s.elapsed);
+            self.interval_start = self.interval_start.max(copying);
             return;
         }
-        if !s.totals_known
-            || s.elapsed.saturating_sub(self.interval_start) < INTERVAL
+        if s.download.is_some()
+            || !s.totals_known
+            || copying.saturating_sub(self.interval_start) < INTERVAL
             || !s.speed.is_finite()
             || s.speed < 0.
         {
             return;
         }
-        self.interval_start = s.elapsed;
+        self.interval_start = copying;
 
         // Retain the full job without growing with elapsed time. Repeated
         // positions replace the previous point. A rollback discards its tail.
@@ -109,6 +111,9 @@ mod tests {
             failed: 0,
             totals_known: true,
             current_file: None,
+            has_onedrive_source: false,
+            download: None,
+            download_elapsed: Duration::ZERO,
             speed,
             average_speed: 999.,
             elapsed: Duration::from_millis(ms),
@@ -116,6 +121,38 @@ mod tests {
             error: None,
             retryable: false,
         }
+    }
+
+    #[test]
+    fn downloads_neither_replace_copy_samples_nor_advance_the_copy_clock() {
+        let mut history = History::default();
+        let mut s = snapshot(1, Status::Running, 250, 12.);
+        history.update(std::slice::from_ref(&s), 1);
+        s.download = Some(("cloud.bin".into(), 500, 1000));
+        s.download_elapsed = Duration::from_secs(30);
+        s.elapsed += s.download_elapsed;
+        s.speed = 0.;
+        history.update(std::slice::from_ref(&s), 1);
+        s.download = None;
+        s.bytes = 300;
+        history.update(std::slice::from_ref(&s), 1);
+        assert_eq!(
+            history.samples(1),
+            [Sample {
+                position: 250,
+                speed: 12.
+            }]
+        );
+        s.elapsed += INTERVAL;
+        s.speed = 20.;
+        history.update(&[s], 1);
+        assert_eq!(
+            history.samples(1)[1],
+            Sample {
+                position: 300,
+                speed: 20.
+            }
+        );
     }
 
     #[test]

@@ -13,6 +13,14 @@
 
 `copy-here`는 복사만 허용한다. `paste`는 클립보드에 실제 파일 경로와 명확한 잘라내기 표시가 있으면 이동한다. 클립보드의 내용을 수정하지 않는다. 잘라낸 파일을 이동한 뒤 같은 경로에 새 파일을 만들었다면 다시 선택해서 복사하거나 잘라내야 한다.
 
+## OneDrive 원본 처리
+
+0.1.4의 [OneDrive 처리 코드](../src/transfer/onedrive.rs)는 경로 확인, 대기열 등록, 중복 확인 중에 파일 데이터를 읽지 않는다. 폴더 내용 열거 시에는 공급자가 항목 목록을 채울 수 있다. OneDrive 루트에 속한 일반 파일과 [Windows가 읽을 준비를 마친 파일](https://learn.microsoft.com/windows/win32/api/cfapi/ne-cfapi-cf_placeholder_state)은 다운로드를 건너뛴다.
+
+온라인 전용 파일은 [CfHydratePlaceholder](https://learn.microsoft.com/windows/win32/api/cfapi/nf-cfapi-cfhydrateplaceholder)로 최대 8 MiB씩 요청한다. 완료한 범위와 [로컬에 준비된 바이트 수](https://learn.microsoft.com/windows/win32/api/cfapi/ns-cfapi-cf_placeholder_standard_info)를 사용해 파일별 진행률을 표시한다. 공급자가 미리 내려받은 부분도 포함한다. 일시정지 중에는 다음 범위를 요청하지 않는다. 이미 요청한 범위는 완료될 수 있다. 취소 시 진행 중인 비동기 요청을 취소하고 종료를 확인한 뒤 핸들을 해제한다.
+
+다운로드 전후에 파일 ID, 종류, 길이, 생성·수정 시각과 준비 상태를 확인한다. 원본을 잠근 상태에서 임시 파일을 만들고, 검증 옵션과 관계없이 기본 스트림과 모든 명명 스트림을 비교한다. 마지막 교체는 기존 승인과 충돌 보호 규칙을 따른다. 공급자가 응답하지 않거나 파일을 확인할 수 없으면 해당 사본을 반영하지 않는다. 클라우드 이동과 OneDrive 폴더에 쓰는 동작은 탐색기에 맡긴다.
+
 ## 반영 순서
 
 - 일반 복사는 [기존 작업자 풀](../src/copy/pipeline.rs)을 사용한다. 작업자가 임시 파일을 완성하고 안전하게 반영한 뒤에만 완료 수가 올라간다.

@@ -134,6 +134,7 @@ pub(super) fn status(s: &Snapshot) -> &'static str {
     match s.status {
         Status::Queued if s.identifying => "선택 확인 중",
         Status::Queued => "대기 중",
+        Status::Running if s.download.is_some() => "OneDrive 다운로드 중",
         Status::Running if !s.totals_known => "원본 확인 중",
         Status::Running if s.verifying => "검증 중",
         Status::Running if s.request.operation == crate::transfer::Operation::Move => "이동 중",
@@ -264,7 +265,10 @@ pub(super) fn default_copy_status(
             true,
             "연동 파일을 열 수 없습니다. 스위치를 끄면 등록을 해제합니다.",
         ),
-        (Ok(_), true) => (true, "같은 볼륨 안의 이동은 Windows 탐색기가 처리합니다."),
+        (Ok(_), true) => (
+            true,
+            "같은 볼륨 안의 이동과 OneDrive 이동은 Windows 탐색기가 처리합니다.",
+        ),
     };
     ui.enable(DefaultCopy, enabled);
     ui.text(ShellState, note);
@@ -339,6 +343,47 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict, y: i32) -> io::Re
     ui.end(y + 306)
 }
 
+// Keep the row in place between files, including the switch from a OneDrive
+// download to the corresponding copy. Neither changes the overall progress bar.
+fn file_progress(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
+    if let Some((name, sent, total)) = s.download.as_ref().or(s.current_file.as_ref()) {
+        let file_name = name.file_name().unwrap_or_default().to_string_lossy();
+        ui.text(Current, &file_name);
+        ui.place(Current, 20, y, 408, 16);
+        let percent = fraction(*sent, *total);
+        ui.bar(FileBar, percent);
+        ui.place(FileBar, 20, y + 18, 408, 5);
+        let stage = if s.download.is_some() {
+            "OneDrive 다운로드"
+        } else if !s.download_elapsed.is_zero() {
+            "현재 파일 복사"
+        } else {
+            "현재 파일"
+        };
+        ui.text(
+            FileRate,
+            &format!(
+                "{stage}   {}%     {} / {}",
+                percent / 10,
+                size(*sent),
+                size(*total)
+            ),
+        );
+        ui.place(FileRate, 20, y + 26, 408, 16);
+    } else {
+        ui.text(
+            FileRate,
+            if s.verifying {
+                "복사한 파일 검증 중"
+            } else {
+                "현재 전송 중인 파일 없음"
+            },
+        );
+        ui.place(FileRate, 20, y + 13, 408, 16);
+    }
+    y + 46
+}
+
 fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
     const ROW: i32 = 20;
     const LINE: i32 = 16;
@@ -363,35 +408,15 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
     ui.place(Source, 62, y + 1, 366, LINE);
     ui.place(Target, 62, y + ROW + 1, 366, LINE);
     let mut top = y + 2 * ROW + 1;
-    if let Some((name, sent, total)) = &s.current_file {
-        let file_name = name.file_name().unwrap_or_default().to_string_lossy();
-        ui.text(Current, &file_name);
-        ui.place(Current, 20, top, 408, LINE);
-        let percent = fraction(*sent, *total);
-        ui.bar(FileBar, percent);
-        ui.place(FileBar, 20, top + 18, 408, 5);
-        ui.text(
-            FileRate,
-            &format!(
-                "현재 파일   {}%     {} / {}",
-                percent / 10,
-                size(*sent),
-                size(*total)
-            ),
-        );
-        ui.place(FileRate, 20, top + 26, 408, LINE);
-    } else if !s.status.is_finished() {
-        ui.text(FileRate, "현재 전송 중인 파일 없음");
-        ui.place(FileRate, 20, top + 13, 408, LINE);
-    }
-    // A gap between files must not move the buttons under a user's pointer.
-    if !s.status.is_finished() {
-        top += 26 + ROW;
+    if !s.status.is_finished() && s.download.is_none() && s.download_elapsed.is_zero() {
+        top = file_progress(ui, s, top);
     }
     let verification = if s.request.operation == crate::transfer::Operation::Move {
         "다른 드라이브 이동 시 필수"
     } else if s.request.verify {
         "켜짐"
+    } else if s.has_onedrive_source {
+        "OneDrive 파일만"
     } else {
         "꺼짐"
     };
@@ -474,6 +499,12 @@ pub(super) fn job(
         } else {
             "완료   100%".to_owned()
         }
+    } else if s.status == Status::Running && s.download.is_some() {
+        if s.totals_known {
+            format!("전체 복사   {}%", pct / 10)
+        } else {
+            "원본 확인 중".to_owned()
+        }
     } else if s.totals_known && !done {
         format!("{name}   {}%", pct / 10)
     } else {
@@ -525,6 +556,9 @@ pub(super) fn job(
     ui.text(DurationLabel, &duration);
     ui.place(DurationLabel, 316, y + 26, 112, 24);
     let mut top = y + 56;
+    if !done && (s.download.is_some() || !s.download_elapsed.is_zero()) {
+        top = file_progress(ui, s, top);
+    }
     if let Some((_, c)) = &s.conflict {
         return compare(ui, c, top);
     }

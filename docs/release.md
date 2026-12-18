@@ -4,6 +4,20 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.1.4 OneDrive 파일과 폴더 복사
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4) · [사용 방법](guide.md#onedrive에서-복사하기) · [Windows Sandbox 실행 기록](benchmarks/explorer-sandbox-014.txt)
+
+OneDrive에서 일반 로컬 폴더로 복사할 때 PC에 있는 파일은 바로 복사하고 온라인 전용 파일은 다운로드와 복사 진행률을 따로 표시한다. OneDrive 원본의 본문과 추가 데이터 스트림은 검증 설정에 관계없이 대조한다. OneDrive 항목이 포함된 이동과 OneDrive가 대상인 작업은 탐색기에 맡긴다.
+
+전체 대상·기능 테스트가 디버그와 릴리스에서 각각 187건 통과했다. D·E 볼륨 간 시험 3건과 Windows Sandbox 전체 시험도 통과했다. 게스트의 Cloud Files 시험 공급자로 부분 다운로드, 재복사, 충돌 건너뛰기, 취소와 공급자 오류 시 기존 대상 보존을 확인했다. 일반 파일 1만 개는 탐색기에서 한 번에 선택해 복사하고 이름과 내용을 대조했다.
+
+ZIP의 파일 15개를 원본과 대조했다. EXE와 DLL의 SHA-256은 게스트에서 실행한 파일과 일치한다. 실제 OneDrive 계정과 Windows 11에서는 시험하지 않았다. 코드 서명은 포함하지 않았다.
+
+- EXE SHA-256 `7F403F15E96E9256E5EE3026F96AC6F13D57EA67BC52BA7C227A10DC5E3B3D2B`
+- DLL SHA-256 `AD00C085FFD7402A4D4BC95CEFF85810108EC60ABF27D57126F9F8F08DA46A5E`
+- ZIP SHA-256 `185FB24A8BA1A89EB5551E231D6FC83D21983EA5FCA488F5000500684186EAFC`
+
 ## 0.1.3 탐색기 연동 안정화
 
 [배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.3) · [Windows Sandbox 실행 기록](explorer-sandbox.md) · [데이터 보호 시험](safety.md) · [다중 선택 측정](benchmarks/selection-013.md)

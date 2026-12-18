@@ -59,6 +59,10 @@ fn mismatch(reason: &str, path: &Path) -> Error {
 }
 
 fn open(path: &Path, directory: bool) -> io::Result<File> {
+    open_checked(path, directory, None)
+}
+
+fn open_checked(path: &Path, directory: bool, source_base: Option<&Path>) -> io::Result<File> {
     let file = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
@@ -70,7 +74,13 @@ fn open(path: &Path, directory: bool) -> io::Result<File> {
     } else {
         meta.is_file()
     };
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !expected_type {
+    let supported = if let Some(base) = source_base.filter(|p| crate::cloud::in_onedrive(p)) {
+        let state = crate::cloud::classify(base, &file)?;
+        directory || state != crate::cloud::State::Online
+    } else {
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    };
+    if !supported || !expected_type {
         return Err(mismatch("검증할 항목의 형식이 올바르지 않습니다.", path));
     }
     Ok(file)
@@ -159,7 +169,7 @@ fn validate_base(path: &Path) -> io::Result<()> {
 
 pub(crate) fn ensure_plain_directory(dir: &Path) -> io::Result<()> {
     validate_base(dir)?;
-    let _guard = open(dir, true)?;
+    let _guard = open_checked(dir, true, Some(dir))?;
     if !list(dir, true)?.is_empty() {
         return Err(mismatch(
             "추가 데이터 스트림이 있는 폴더는 검증 복사 또는 병합 이동을 지원하지 않습니다.",
@@ -222,7 +232,10 @@ pub(crate) fn verify_file(
     check()?;
     validate_base(source)?;
     validate_base(target)?;
-    let mut handles = vec![(open(source, false)?, open(target, false)?)];
+    let mut handles = vec![(
+        open_checked(source, false, Some(source))?,
+        open(target, false)?,
+    )];
     let streams = list(source, false)?;
     if streams != list(target, false)? {
         return Err(mismatch(
@@ -241,7 +254,7 @@ pub(crate) fn verify_file(
             &mut handles[0]
         } else {
             let pair = (
-                open(&stream_path(source, name), false)?,
+                open_checked(&stream_path(source, name), false, Some(source))?,
                 open(&path, false)?,
             );
             handles.push(pair);

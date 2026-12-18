@@ -2,6 +2,9 @@
 //! Run 0 warms up the engine and verifier. Compare cleaned samples across runs.
 #![cfg(not(test))]
 #[allow(dead_code)]
+#[path = "../src/cloud.rs"]
+mod cloud;
+#[allow(dead_code)]
 mod common;
 #[allow(dead_code)]
 mod copy {

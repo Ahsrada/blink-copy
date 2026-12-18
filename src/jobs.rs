@@ -60,7 +60,11 @@ pub struct Snapshot {
     pub failed: u64,
     pub totals_known: bool,
     pub current_file: Option<(PathBuf, u64, u64)>,
-    /// Bytes per second over a recent active interval and the whole job.
+    pub has_onedrive_source: bool,
+    /// Source, logical bytes available locally, and file size during hydration.
+    pub download: Option<(PathBuf, u64, u64)>,
+    pub download_elapsed: Duration,
+    /// Copy rates exclude time spent downloading the source.
     pub speed: f64,
     pub average_speed: f64,
     pub elapsed: Duration,
@@ -83,10 +87,10 @@ impl Meter {
         self.accumulated + self.running_since.map_or(Duration::ZERO, |t| now - t)
     }
 
-    fn set_running(&mut self, running: bool, now: Instant, bytes: u64) {
+    fn set_running(&mut self, running: bool, now: Instant, bytes: u64, downloading: Duration) {
         self.accumulated = self.elapsed(now);
         self.running_since = running.then_some(now);
-        self.sample_at = self.accumulated;
+        self.sample_at = self.accumulated.saturating_sub(downloading);
         self.sample_bytes = bytes;
         self.speed = 0.;
     }
@@ -96,20 +100,22 @@ impl Meter {
         now: Instant,
         bytes: u64,
         total: Option<u64>,
+        downloading: Duration,
     ) -> (Duration, f64, f64, Option<Duration>) {
         let elapsed = self.elapsed(now);
-        let interval = elapsed - self.sample_at;
+        let copying = elapsed.saturating_sub(downloading);
+        let interval = copying.saturating_sub(self.sample_at);
         if self.running_since.is_some() && interval >= Duration::from_millis(250) {
             // The engine retires in-flight bytes just before publication.
             // A poll between the two counter updates must not underflow.
             self.speed = bytes.saturating_sub(self.sample_bytes) as f64 / interval.as_secs_f64();
-            self.sample_at = elapsed;
+            self.sample_at = copying;
             self.sample_bytes = self.sample_bytes.max(bytes);
         }
-        let average = if elapsed.is_zero() {
+        let average = if copying.is_zero() {
             0.
         } else {
-            bytes as f64 / elapsed.as_secs_f64()
+            bytes as f64 / copying.as_secs_f64()
         };
         let eta = total
             .filter(|&n| self.running_since.is_some() && n > bytes && average > 0.)
@@ -126,6 +132,7 @@ struct Prompt {
 #[derive(Default)]
 struct State {
     status: Status,
+    has_onedrive_source: bool,
     started: bool,
     admitted: bool,
     retried: bool,
@@ -139,8 +146,12 @@ impl State {
     fn transition(&mut self, next: Status, progress: &Progress) {
         let (bytes, current) = progress.byte_counts();
         let transferred = bytes.saturating_add(current);
-        self.meter
-            .set_running(next == Status::Running, Instant::now(), transferred);
+        self.meter.set_running(
+            next == Status::Running,
+            Instant::now(),
+            transferred,
+            progress.download_elapsed(),
+        );
         self.status = next;
         if next.is_finished() || next == Status::Cancelling {
             // On cancellation this disconnects the conflict waiter immediately.
@@ -235,10 +246,14 @@ impl Job {
         let totals_known = progress.totals_known.load(Acquire);
         let total_bytes = progress.total_bytes.load(Relaxed);
         let skipped_bytes = progress.skipped_bytes.load(Relaxed);
+        let download = progress.download();
+        let download_elapsed = progress.download_elapsed();
         let (elapsed, speed, average_speed, eta) = state.meter.rates(
             Instant::now(),
             bytes.saturating_add(current_bytes),
-            totals_known.then_some(total_bytes.saturating_sub(skipped_bytes)),
+            (totals_known && download.is_none())
+                .then_some(total_bytes.saturating_sub(skipped_bytes)),
+            download_elapsed,
         );
         Snapshot {
             id: self.id,
@@ -267,7 +282,10 @@ impl Job {
             } else {
                 progress.current_file()
             },
-            speed,
+            has_onedrive_source: state.has_onedrive_source,
+            speed: if download.is_some() { 0. } else { speed },
+            download,
+            download_elapsed,
             average_speed,
             elapsed,
             eta,
@@ -339,12 +357,19 @@ impl Queue {
                         continue;
                     }
                     let result = transfer::capture(&job.request, &job.progress);
+                    let has_onedrive_source = result.is_ok()
+                        && job
+                            .request
+                            .sources
+                            .iter()
+                            .any(|path| crate::cloud::in_onedrive(path));
                     {
                         let mut state = job.state.lock().unwrap();
                         if state.status.is_finished() {
                             continue;
                         }
                         state.admitted = true;
+                        state.has_onedrive_source = has_onedrive_source;
                     }
                     match result {
                         Err(e) => job.finish(Err(e)),
@@ -550,10 +575,11 @@ mod tests {
         let mut meter = Meter::default();
         let start = Instant::now();
         let t = |seconds| start + Duration::from_secs(seconds);
-        meter.set_running(true, start, 0);
-        assert_eq!(meter.rates(t(1), 100, None).3, None);
+        let local = Duration::ZERO;
+        meter.set_running(true, start, 0, local);
+        assert_eq!(meter.rates(t(1), 100, None, local).3, None);
         assert_eq!(
-            meter.rates(t(2), 200, Some(600)),
+            meter.rates(t(2), 200, Some(600), local),
             (
                 Duration::from_secs(2),
                 100.,
@@ -561,14 +587,14 @@ mod tests {
                 Some(Duration::from_secs(4))
             )
         );
-        meter.set_running(false, t(2), 200);
+        meter.set_running(false, t(2), 200, local);
         assert_eq!(
-            meter.rates(t(100), 200, Some(600)),
+            meter.rates(t(100), 200, Some(600), local),
             (Duration::from_secs(2), 0., 100., None)
         );
-        meter.set_running(true, t(100), 200);
+        meter.set_running(true, t(100), 200, local);
         assert_eq!(
-            meter.rates(t(101), 400, Some(600)),
+            meter.rates(t(101), 400, Some(600), local),
             (
                 Duration::from_secs(3),
                 200.,
@@ -576,8 +602,27 @@ mod tests {
                 Some(Duration::from_millis(1500))
             )
         );
-        assert_eq!(meter.rates(t(102), 300, Some(600)).1, 0.);
-        assert_eq!(meter.rates(t(103), 600, Some(600)).3, None);
+        assert_eq!(meter.rates(t(102), 300, Some(600), local).1, 0.);
+        assert_eq!(meter.rates(t(103), 600, Some(600), local).3, None);
+    }
+
+    #[test]
+    fn download_time_counts_toward_elapsed_but_never_copy_speed() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let t = |seconds| start + Duration::from_secs(seconds);
+        meter.set_running(true, start, 0, Duration::ZERO);
+        meter.rates(t(1), 100, Some(500), Duration::ZERO);
+        let hydration = Duration::from_secs(30);
+        assert_eq!(
+            meter.rates(t(32), 300, Some(500), hydration),
+            (
+                Duration::from_secs(32),
+                200.,
+                150.,
+                Some(Duration::from_secs_f64(200. / 150.))
+            )
+        );
     }
 
     struct Fixture(PathBuf);

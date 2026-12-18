@@ -1,6 +1,7 @@
 #![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
 mod clipboard;
+mod cloud;
 mod copy;
 mod default_copy;
 mod gui;
@@ -37,7 +38,7 @@ const HELP: &str = "Blink Copy — 파일과 폴더 복사·이동
   blink-copy shell enable | disable
   blink-copy default-copy enable | disable | status
 
---verify  파일 내용과 추가 스트림을 검증합니다. 다른 볼륨으로 이동할 때는 항상 검증합니다.
+--verify  파일 내용과 추가 스트림을 검증합니다. OneDrive 복사와 다른 볼륨 이동은 항상 검증합니다.
 --skip, --keep-both, --overwrite 중 하나로 충돌 정책을 정합니다. 기본은 중단입니다.
 --overwrite는 파일을 교체하고 같은 이름의 폴더를 병합합니다.
 copy-here는 복사만 허용합니다. paste는 잘라낸 항목을 이동합니다.
@@ -56,9 +57,17 @@ unsafe extern "system" fn interrupt(event: u32) -> i32 {
 fn report_until_done(done: mpsc::Receiver<()>) {
     let start = Instant::now();
     while let Err(mpsc::RecvTimeoutError::Timeout) = done.recv_timeout(Duration::from_millis(500)) {
+        if let Some((_, received, total)) = PROGRESS.download() {
+            let _ = write!(
+                io::stderr(),
+                "\rOneDrive 다운로드 중  {received} / {total} 바이트     "
+            );
+            continue;
+        }
         let files = PROGRESS.files.load(Relaxed);
         let bytes = PROGRESS.bytes.load(Relaxed) + PROGRESS.current_bytes.load(Relaxed);
-        let speed = bytes as f64 / 1_048_576.0 / start.elapsed().as_secs_f64();
+        let copying = start.elapsed().saturating_sub(PROGRESS.download_elapsed());
+        let speed = bytes as f64 / 1_048_576.0 / copying.as_secs_f64().max(0.001);
         let _ = write!(
             io::stderr(),
             "\r처리 중  {files}개 완료  {speed:.1} MiB/s     "
@@ -226,6 +235,7 @@ fn run(args: &[std::ffi::OsString]) -> io::Result<()> {
         if request.operation == Operation::Copy
             && !request.verify
             && request.policy == Policy::Refuse
+            && !request.sources.iter().any(|p| cloud::in_onedrive(p))
         {
             copy::copy(&request.sources, &request.destination, &PROGRESS)
         } else {
@@ -268,6 +278,7 @@ fn run(args: &[std::ffi::OsString]) -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
+    cloud::expose_placeholders();
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.is_empty() || args[0] == "gui" {
         return match desktop(args.get(1..).unwrap_or_default()) {

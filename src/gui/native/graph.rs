@@ -8,22 +8,29 @@ const PLOT_TOP: i32 = 38;
 
 struct Plot {
     samples: Vec<Sample>,
-    status: Status,
+    note: &'static str,
     position: u32,
 }
 
 thread_local! {
-    static PLOT: RefCell<Plot> = const { RefCell::new(Plot {samples:Vec::new(), status:Status::Queued, position:0}) };
+    static PLOT: RefCell<Plot> = const { RefCell::new(Plot {samples:Vec::new(), note:"", position:0}) };
     static BUFFER: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
 }
 
-pub(super) fn update(samples: &[Sample], status: Status, position: u32) -> bool {
+pub(super) fn update(samples: &[Sample], status: Status, position: u32, downloading: bool) -> bool {
+    let note = match status {
+        Status::Queued => "작업 시작 대기 중",
+        Status::Running if downloading => "다운로드 후 복사 속도를 표시합니다.",
+        Status::Running => "전송 속도 측정 중",
+        Status::Paused => "일시정지",
+        _ => "기록된 전송 속도가 없습니다.",
+    };
     // Cancellation can retire in-flight bytes between meter samples.
     let samples = &samples[..samples.partition_point(|p| p.position <= position)];
     PLOT.with_borrow_mut(|plot| {
-        let changed = plot.position != position || plot.status != status;
+        let changed = plot.position != position || plot.note != note;
         plot.position = position;
-        plot.status = status;
+        plot.note = note;
         if plot.samples == samples {
             return changed;
         }
@@ -56,7 +63,7 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT, colors: Colors) {
     pixels.resize(count, 0);
     let empty = PLOT.with_borrow(|plot| {
         paint(&mut pixels, width, &plot.samples, plot.position, colors);
-        plot.samples.is_empty().then_some(plot.status)
+        plot.samples.is_empty().then_some(plot.note)
     });
 
     let info = BITMAPINFO {
@@ -110,7 +117,7 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT, colors: Colors) {
     BUFFER.set(pixels);
 }
 
-fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<Status>) {
+fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<&str>) {
     let mut parts = caption.split(|&ch| ch == b'\n' as u16);
     let title = parts.next().unwrap_or_default();
     let route = parts.next().unwrap_or_default();
@@ -136,13 +143,7 @@ fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<Stat
             DT_LEFT,
         );
     }
-    if let Some(status) = empty {
-        let note = match status {
-            Status::Queued => "작업 시작 대기 중",
-            Status::Running => "전송 속도 측정 중",
-            Status::Paused => "일시정지",
-            _ => "기록된 전송 속도가 없습니다.",
-        };
+    if let Some(note) = empty {
         paint::text(
             dc,
             rect(10, PLOT_TOP, 398, GRAPH_HEIGHT),
@@ -290,9 +291,9 @@ mod tests {
                 speed: 5.,
             },
         ];
-        assert!(update(&data, Status::Running, 400));
-        assert!(update(&data, Status::Running, 500));
-        assert!(!update(&data, Status::Running, 500));
+        assert!(update(&data, Status::Running, 400, false));
+        assert!(update(&data, Status::Running, 500, false));
+        assert!(!update(&data, Status::Running, 500, false));
         for colors in [LIGHT, DARK] {
             for (width, height) in [(408, 80), (510, 100), (612, 120), (816, 160)] {
                 let mut grid = vec![0; width * height];
@@ -337,7 +338,7 @@ mod tests {
                 speed: 100.,
             },
         ];
-        update(&samples, Status::Cancelled, 300);
+        update(&samples, Status::Cancelled, 300, false);
         PLOT.with_borrow(|plot| assert_eq!(plot.samples, &samples[..1]));
     }
 }

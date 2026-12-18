@@ -45,6 +45,98 @@ impl Drop for Temp {
 }
 
 #[test]
+fn onedrive_plain_files_obey_source_only_rules_even_in_mixed_jobs() -> io::Result<()> {
+    let dir = Temp::new();
+    let root = dir.0.join("OneDrive");
+    fs::create_dir(&root)?;
+    cloud::set_test_root(&root);
+    let managed = root.join("photo.bin");
+    let local = dir.0.join("local.txt");
+    fs::write(&managed, b"managed")?;
+    fs::write(root.join("photo.bin:notes"), b"metadata")?;
+    fs::write(&local, b"local")?;
+    let mut req = Request {
+        sources: vec![local.clone(), managed.clone()],
+        destination: dir.0.join("dest"),
+        operation: Operation::Move,
+        verify: false,
+        policy: Policy::Refuse,
+    };
+    assert!(capture(&req, &Progress::default()).is_err());
+    assert!(run(&req, &Progress::default(), |_| panic!()).is_err());
+    assert!(local.exists() && managed.exists());
+    assert_eq!(fs::read_dir(&req.destination)?.count(), 0);
+
+    req.operation = Operation::Copy;
+    let state = Progress::default();
+    run(&req, &state, |_| panic!())?;
+    assert_eq!(state.download_elapsed(), std::time::Duration::ZERO);
+    assert_eq!(fs::read(req.destination.join("photo.bin"))?, b"managed");
+    assert_eq!(
+        fs::read(req.destination.join("photo.bin:notes"))?,
+        b"metadata"
+    );
+    assert_eq!(fs::read(req.destination.join("local.txt"))?, b"local");
+
+    req.sources.truncate(1);
+    req.destination = root;
+    assert!(run(&req, &Progress::default(), |_| panic!()).is_err());
+    assert!(!req.destination.join("local.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn ordinary_directory_does_not_bypass_cloud_verification() -> io::Result<()> {
+    let dir = Temp::new();
+    let parent = dir.0.join("parent");
+    let sync = parent.join("sync");
+    fs::create_dir_all(&sync)?;
+    cloud::set_test_root(&sync);
+    fs::write(sync.join("photo.bin"), b"protected")?;
+    let dest = dir.0.join("dest");
+    let err = copy::copy(&[parent], &dest, &Progress::default()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(!dest.join("parent/sync/photo.bin").exists());
+    assert_eq!(fs::read(sync.join("photo.bin"))?, b"protected");
+    Ok(())
+}
+
+#[test]
+fn ordinary_copy_never_creates_a_missing_sync_root() -> io::Result<()> {
+    let dir = Temp::new();
+    let parent = dir.0.join("parent");
+    fs::create_dir_all(parent.join("sync"))?;
+    fs::write(parent.join("sync/photo.bin"), b"photo")?;
+    let dest = dir.0.join("dest");
+    let sync = dest.join("parent/sync");
+    cloud::set_test_root(&sync);
+    let err = copy::copy(&[parent], &dest, &Progress::default()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert!(!sync.exists());
+    Ok(())
+}
+
+#[test]
+fn stale_onedrive_selection_never_replaces_an_existing_file() -> io::Result<()> {
+    let dir = Temp::new();
+    let root = dir.0.join("sync");
+    fs::create_dir(&root)?;
+    cloud::set_test_root(&root);
+    let mut req = dir.request();
+    req.sources = vec![root.join("a")];
+    req.policy = Policy::Overwrite;
+    fs::write(&req.sources[0], b"approved")?;
+    let state = Progress::default();
+    let selection = capture(&req, &state)?;
+    fs::rename(&req.sources[0], root.join("old"))?;
+    fs::write(&req.sources[0], b"replaced")?;
+    assert!(run_checked(&req, &state, None, Some(&selection), |_| panic!(), |_| {}).is_err());
+    assert_eq!(fs::read(req.destination.join("a"))?, b"unrelated");
+    assert_eq!(fs::read(root.join("old"))?, b"approved");
+    Ok(())
+}
+
+#[test]
 fn mixed_roots_publish_once_and_folders_appear_before_their_children() {
     let dir = Temp::new();
     let mut req = dir.request();
