@@ -1,5 +1,5 @@
-//! Cross-volume move verification. The caller keeps the paths and main files
-//! pinned. Windows sharing rules apply separately to each named stream.
+//! Data verification and replacement guards. The caller pins the main files
+//! and checks their identities. Windows sharing applies per named stream.
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -161,6 +161,45 @@ fn stream_path(base: &Path, suffix: &OsStr) -> PathBuf {
     path.into()
 }
 
+#[must_use = "Keep the old file's stream handles alive through backup disposition"]
+pub(crate) struct ReplacementStreams {
+    streams: Streams,
+    _handles: Vec<File>,
+}
+
+/// The caller already holds the default stream. Deny writes to each existing
+/// named stream but allow the whole file to be renamed to its backup path.
+pub(crate) fn pin_replacement(path: &Path) -> io::Result<ReplacementStreams> {
+    validate_base(path)?;
+    let streams = list(path, false)?;
+    let mut handles = Vec::new();
+    for name in streams.keys().filter(|name| !name.is_empty()) {
+        handles.push(open(&stream_path(path, name), false)?);
+    }
+    let pinned = ReplacementStreams {
+        streams,
+        _handles: handles,
+    };
+    // The set may have changed while we were opening the stream handles.
+    pinned.recheck(path)?;
+    Ok(pinned)
+}
+
+impl ReplacementStreams {
+    /// A new stream can appear despite the handles above. Check the current
+    /// name of the pinned file, including after the original name was reused.
+    pub(crate) fn recheck(&self, path: &Path) -> io::Result<()> {
+        validate_base(path)?;
+        if list(path, false)? != self.streams {
+            return Err(mismatch(
+                "교체할 파일의 데이터 스트림 구성이 변경되었습니다.",
+                path,
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn verify_file(
     source: &Path,
     target: &Path,
@@ -253,6 +292,73 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn replacement_holds_named_streams_across_backup_rename() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let (_, target) = temp.pair(b"old")?;
+        let backup = temp.0.join("backup.bak");
+        let notes = OsStr::new(":설명");
+        fs::write(stream_path(&target, notes), b"notes")?;
+        fs::write(stream_path(&target, OsStr::new(":empty")), [])?;
+        let _main = open(&target, false)?;
+        let pinned = pin_replacement(&target)?;
+        assert!(
+            File::options()
+                .write(true)
+                .open(stream_path(&target, notes))
+                .is_err()
+        );
+        fs::rename(&target, &backup)?;
+        fs::write(&target, b"new")?;
+        pinned.recheck(&backup)?;
+        for name in [notes, OsStr::new(":empty")] {
+            assert!(
+                File::options()
+                    .write(true)
+                    .open(stream_path(&backup, name))
+                    .is_err()
+            );
+        }
+        fs::write(stream_path(&backup, OsStr::new(":late")), b"preserve")?;
+        assert_eq!(
+            pinned.recheck(&backup).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        drop(pinned);
+        File::options()
+            .write(true)
+            .open(stream_path(&backup, notes))?;
+        assert_eq!(fs::read(stream_path(&backup, notes))?, b"notes");
+        assert_eq!(fs::read(target)?, b"new");
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_detects_first_added_stream_and_releases_handles_on_failure() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let (_, target) = temp.pair(&[])?;
+        let _main = open(&target, false)?;
+        let initial = pin_replacement(&target)?;
+        let first = stream_path(&target, OsStr::new(":a"));
+        let last = stream_path(&target, OsStr::new(":z"));
+        fs::write(&first, b"a")?;
+        assert_eq!(
+            initial.recheck(&target).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        fs::write(&last, b"z")?;
+        let writer = File::options().write(true).open(&last)?;
+        assert!(pin_replacement(&target).is_err());
+        // A failed pin at :z must also release the earlier :a handle.
+        File::options().write(true).open(&first)?;
+        drop(writer);
+        let pinned = pin_replacement(&target)?;
+        pinned.recheck(&target)?;
+        assert!(pinned.recheck(&first).is_err());
+        assert!(pin_replacement(Path::new("relative.bin")).is_err());
+        Ok(())
     }
 
     #[test]

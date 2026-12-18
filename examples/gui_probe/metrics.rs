@@ -63,6 +63,7 @@ pub(super) struct Sample {
     pub(super) first_output_ms: Option<f64>,
     pub(super) wm_null_ms: Vec<f64>,
     pub(super) failed_pings: usize,
+    pub(super) overwrite_disabled: Option<bool>,
     pub(super) paused_files: Option<usize>,
     pub(super) resumed_files: Option<usize>,
     pub(super) cancel_to_stopped_ms: Option<f64>,
@@ -128,7 +129,7 @@ impl Sample {
     ) -> Value {
         self.wm_null_ms.sort_by(f64::total_cmp);
         let n = self.wm_null_ms.len();
-        json!({
+        let mut report = json!({
             "case":case.name(),"pid":pid,"exit_code":self.exit_code,"forced_stop":self.forced_stop,
             "error":ui.as_ref().err().map(ToString::to_string),
             "verification_error":verify.as_ref().err().map(ToString::to_string),
@@ -144,6 +145,10 @@ impl Sample {
             "process_samples":self.samples,"sampled_peak_handles":self.peak_handles,
             "sampled_peak_private_working_set_bytes":self.private_ws,
             "sampled_peak_private_bytes":self.private_bytes
-        })
+        });
+        if case == Case::Duplicate {
+            report["overwrite_disabled"] = json!(self.overwrite_disabled);
+        }
+        report
     }
 }

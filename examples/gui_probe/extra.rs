@@ -8,8 +8,11 @@ const OP: i32 = 113;
 const START: i32 = 115;
 const JOBS: i32 = 116;
 const COUNT: i32 = 119;
+const SOURCE_PATH: i32 = 121;
+const TARGET_PATH: i32 = 122;
 const TIMING: i32 = 128;
 const KEEP: i32 = 134;
+const REPLACE: i32 = 136;
 const ERROR: i32 = 137;
 const DETAILS: i32 = 138;
 const RETRY: i32 = 142;
@@ -87,6 +90,7 @@ impl Driver {
         state: &str,
         data: &mut Fixture,
         visible_ms: f64,
+        stats: &mut Sample,
     ) -> Result<()> {
         use Phase::*;
         let settled = self.since.elapsed() >= Duration::from_millis(200);
@@ -154,7 +158,8 @@ impl Driver {
                     self.transition(Form);
                 }
             }
-            (Case::Batch, Form, "새 작업") if settled => {
+            (Case::Batch, Form, "새 작업") | (Case::Duplicate, Start, "새 작업") if settled =>
+            {
                 self.edit(main, SOURCES, &data.batch_input()?)?;
                 self.edit(
                     main,
@@ -167,6 +172,50 @@ impl Driver {
                     return Err("복사 모드를 확인할 수 없습니다.".into());
                 }
                 self.transition(Copying);
+            }
+            (Case::Duplicate, Copying, "중복 항목 확인") => {
+                self.transition(CheckingDuplicate)
+            }
+            (Case::Duplicate, CheckingDuplicate, "중복 항목 확인") if settled => {
+                let source = self
+                    .text(self.item(main, SOURCE_PATH, "Edit")?)
+                    .ok_or("중복 원본 경로 확인 실패")?;
+                let target = self
+                    .text(self.item(main, TARGET_PATH, "Edit")?)
+                    .ok_or("중복 대상 경로 확인 실패")?;
+                data.verify_conflict(&source, &target)?;
+                // control() rejects disabled buttons. Require this exact visible
+                // button to exist, so hiding or removing it cannot pass the test.
+                let replace = self
+                    .find(main, w!("Button"), |h| unsafe {
+                        GetDlgCtrlID(h) == REPLACE
+                    })
+                    .ok_or("덮어쓰기 버튼이 보이지 않습니다.")?;
+                if self.text(replace).as_deref() != Some("덮어쓰기")
+                    || !self.owns(replace)
+                    || !self.owns(main)
+                    || unsafe { IsWindowEnabled(main) } == 0
+                {
+                    return Err("중복 확인 창 또는 덮어쓰기 버튼 식별 실패".into());
+                }
+                // SAFETY: this is the visible button on the probe's child process.
+                let disabled = unsafe { IsWindowEnabled(replace) } == 0;
+                stats.overwrite_disabled = Some(disabled);
+                if !disabled {
+                    return Err("먼저 복사한 파일에 덮어쓰기가 허용되었습니다.".into());
+                }
+                if self.click(main, KEEP, Some("둘 다 유지"))? {
+                    self.transition(Keeping);
+                }
+            }
+            (Case::Duplicate, Keeping, "완료") if settled => {
+                let count = self.item(main, COUNT, "Static")?;
+                if !self.text(count).is_some_and(|s| s.contains("2 / 2개 완료")) {
+                    return Err("동명 파일 2개가 모두 완료되지 않았습니다.".into());
+                }
+                if self.click(main, CLOSE, Some("닫기"))? {
+                    self.transition(Closing);
+                }
             }
             (Case::Batch, Copying, "완료") if self.click(main, DETAILS, Some("상세 보기"))? =>
             {

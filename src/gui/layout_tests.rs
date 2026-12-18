@@ -133,12 +133,19 @@ fn buttons_stay_in_bounds_and_still_between_files() -> io::Result<()> {
                 target_modified: None,
                 source_dir: true,
                 target_dir: false,
+                protected: None,
             },
         ));
         header(&mut ui, Page::Jobs, true, Some(1), 1);
         job(&mut ui, &s, true, false)?;
         assert!(ui.disabled.contains(&Replace));
         assert!(ui.rect(Keep).is_some() && ui.rect(Skip).is_some() && ui.rect(All).is_some());
+        let c = &mut s.conflict.as_mut().unwrap().1;
+        c.source_dir = false;
+        c.protected = Some("이미 반영한 대상입니다.");
+        header(&mut ui, Page::Jobs, true, Some(1), 1);
+        job(&mut ui, &s, true, false)?;
+        assert!(ui.disabled.contains(&Replace));
         s.conflict = None;
         s.status = Status::Failed;
         s.error = Some("액세스 거부".into());

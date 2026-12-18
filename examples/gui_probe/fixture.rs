@@ -18,6 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 const SINGLE: &str = "00000.bin";
 const OLD: &[u8] = b"Keep this original destination";
 const KEEP_OLD: &[u8] = &[0x76; common::SMALL_BYTES as usize];
+const SECOND: &str = "second";
+const SECOND_BYTES: &[u8] = &[0xd3; common::SMALL_BYTES as usize];
 const LIGHT: &[u8] = b"# Blink Copy 1\ntheme = \"light\"\nverify = true\n";
 
 pub(super) fn pin(path: &Path) -> Result<File> {
@@ -129,6 +131,11 @@ impl Fixture {
             File::create_new(destination.join(SINGLE))?.write_all(OLD)?;
         } else if case == Case::Keep {
             File::create_new(destination.join(SINGLE))?.write_all(KEEP_OLD)?;
+        } else if case == Case::Duplicate {
+            let second = root.join(SECOND);
+            fs::create_dir(&second)?;
+            guards.push(pin(&second)?);
+            File::create_new(second.join(SINGLE))?.write_all(SECOND_BYTES)?;
         }
         let lock = if case == Case::Error {
             Some(File::options().write(true).share_mode(0).open(&input)?)
@@ -165,7 +172,33 @@ impl Fixture {
                     .map_err(|_| "원본 경로 인코딩 오류")?,
             );
         }
+        if self.case == Case::Duplicate {
+            if fs::read_dir(&self.destination)?.next().is_some() {
+                return Err("동명 파일 시험의 초기 대상 폴더가 비어 있지 않습니다.".into());
+            }
+            lines.push(
+                self.root
+                    .join(SECOND)
+                    .join(SINGLE)
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "두 번째 원본 경로 인코딩 오류")?,
+            );
+        }
         Ok(lines.join("\r\n"))
+    }
+
+    pub(super) fn verify_conflict(&self, source: &str, target: &str) -> Result<()> {
+        let second = self.root.join(SECOND).join(SINGLE);
+        let first = self.destination.join(SINGLE);
+        if !source.eq_ignore_ascii_case(second.to_str().ok_or("원본 경로 인코딩 오류")?)
+            || !target.eq_ignore_ascii_case(first.to_str().ok_or("대상 경로 인코딩 오류")?)
+        {
+            return Err("두 번째 원본과 먼저 반영된 파일의 경로가 다릅니다.".into());
+        }
+        // Exactly one finished file must already be present, with the content
+        // of the first input, before the probe answers the conflict.
+        common::verify(&self.destination, &self.original)
     }
 
     pub(super) fn output_dir(&self) -> PathBuf {
@@ -196,6 +229,22 @@ impl Fixture {
     pub(super) fn verify(&self) -> Result<Manifest> {
         common::verify(&self.root.join(SOURCE), &self.original)?;
         let output = match self.case {
+            Case::Duplicate => {
+                let second = blake3::hash(SECOND_BYTES);
+                common::verify(
+                    &self.root.join(SECOND),
+                    &Manifest {
+                        files: BTreeMap::from([(SINGLE.into(), second)]),
+                        file_size: common::SMALL_BYTES,
+                    },
+                )?;
+                let mut files = self.original.files.clone();
+                files.insert("00000 (2).bin".into(), second);
+                Manifest {
+                    files,
+                    file_size: common::SMALL_BYTES,
+                }
+            }
             Case::Skip => Manifest {
                 files: BTreeMap::from([(SINGLE.into(), blake3::hash(OLD))]),
                 file_size: OLD.len() as u64,
@@ -254,7 +303,13 @@ impl Fixture {
         for name in self.original.files.keys() {
             fs::remove_file(src.join(name))?;
         }
+        if self.case == Case::Duplicate {
+            fs::remove_file(self.root.join(SECOND).join(SINGLE))?;
+        }
         drop(self.guards);
+        if self.case == Case::Duplicate {
+            fs::remove_dir(self.root.join(SECOND))?;
+        }
         fs::remove_dir(self.destination)?;
         fs::remove_dir(src)?;
         fs::remove_dir(self.root)?;

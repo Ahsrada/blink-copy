@@ -14,6 +14,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     SetFileInformationByHandle,
 };
 
+use crate::verify::{self, ReplacementStreams};
 use crate::win32::{FileId, file_id, handle_id, publish_absolute};
 
 pub(super) fn for_rename(path: &Path, expected: &FileId, directory: bool) -> io::Result<File> {
@@ -104,7 +105,7 @@ fn rename(file: &File, id: FileId, target: &Path) -> io::Result<()> {
     )))
 }
 
-fn check_replacement(old: &File) -> io::Result<()> {
+pub(super) fn check_replacement(old: &File) -> io::Result<()> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file remains open and info is writable for the whole call.
     if unsafe { GetFileInformationByHandle(old.as_raw_handle(), &mut info) } == 0 {
@@ -120,8 +121,19 @@ fn check_replacement(old: &File) -> io::Result<()> {
 }
 
 pub(crate) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> io::Result<()> {
+    let streams = approved
+        .map(|_| verify::pin_replacement(target))
+        .transpose()?;
+    publish_guarded(file, target, approved.zip(streams.as_ref()))
+}
+
+pub(super) fn publish_guarded(
+    file: &File,
+    target: &Path,
+    approved: Option<(&FileId, &ReplacementStreams)>,
+) -> io::Result<()> {
     let incoming = handle_id(file)?;
-    let Some(&expected) = approved else {
+    let Some((&expected, streams)) = approved else {
         return rename(file, incoming, target);
     };
     if incoming == expected || !file.metadata()?.is_file() {
@@ -132,6 +144,7 @@ pub(crate) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> 
     }
     let old = for_rename(target, &expected, false)?;
     check_replacement(&old)?;
+    streams.recheck(target)?;
     let nonce = RandomState::new().hash_one(target);
     let backup = target.with_file_name(format!(".blink-{nonce:016x}.bak"));
     // These two renames are not atomic as a pair. Every rename, including
@@ -155,13 +168,16 @@ pub(crate) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> 
         }
         return Err(error);
     }
-    delete_verified(&old).map_err(|error| {
-        preserve(format!(
-            "대상 반영 완료  {}  기존 파일 백업을 지우지 못했습니다. {}  {error}",
-            target.display(),
-            backup.display(),
-        ))
-    })
+    streams
+        .recheck(&backup)
+        .and_then(|()| delete_verified(&old))
+        .map_err(|error| {
+            preserve(format!(
+                "대상 반영 완료  {}  기존 파일 백업을 지우지 못했습니다. {}  {error}",
+                target.display(),
+                backup.display(),
+            ))
+        })
 }
 
 #[cfg(test)]

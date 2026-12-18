@@ -1,9 +1,11 @@
-//! Usage: gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra]
+//! Usage: gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate]
 //! Run interactively on a test desktop. No mouse, keyboard, shell registration,
 //! clipboard, or foreground-window automation. Failure retains the fixture.
 //! "capture" is separate from "all": it saves only the two child window BMPs.
 //! "extra" checks settings persistence, two-input verified copy, keep-both,
 //! and retry. Its child windows share only the probe's private profile.
+//! "duplicate" submits two different files with one name to an empty folder
+//! and checks that the second conflict cannot overwrite the first result.
 //! QPC starts immediately before spawn, so acceptance includes process startup.
 //! Polling may miss short-lived windows and memory peaks. WM_NULL measures a
 //! round trip through the UI thread, not time to paint. A failed send while
@@ -43,6 +45,7 @@ enum Case {
     Home,
     Settings,
     Batch,
+    Duplicate,
     Keep,
     Retry,
 }
@@ -58,6 +61,7 @@ impl Case {
             Self::Home => "home",
             Self::Settings => "settings",
             Self::Batch => "batch",
+            Self::Duplicate => "duplicate",
             Self::Keep => "keep",
             Self::Retry => "retry",
         }
@@ -66,7 +70,10 @@ impl Case {
         matches!(self, Self::Complete | Self::Cancel)
     }
     fn form(self) -> bool {
-        matches!(self, Self::Home | Self::Settings | Self::Batch)
+        matches!(
+            self,
+            Self::Home | Self::Settings | Self::Batch | Self::Duplicate
+        )
     }
     fn extra(self) -> bool {
         matches!(
@@ -181,8 +188,7 @@ fn run(exe: &Path, root: &Path, case: Case, capture: bool) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    const USAGE: &str =
-        "gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra]";
+    const USAGE: &str = "gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate]";
     if !(1..=2).contains(&args.len()) {
         return Err(USAGE.into());
     }
@@ -202,7 +208,7 @@ fn main() -> Result<()> {
         || !exe
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-        || (!matches!(selected, "all" | "capture" | "extra")
+        || (!matches!(selected, "all" | "capture" | "extra" | "duplicate")
             && !cases.iter().any(|c| c.name() == selected))
     {
         return Err(USAGE.into());
@@ -239,6 +245,9 @@ fn main() -> Result<()> {
         drop(_profile);
         fs::remove_dir(local)?;
         return Ok(());
+    }
+    if selected == "duplicate" {
+        run(&exe, &root, Case::Duplicate, false)?;
     }
     for case in cases {
         if selected == "all" || selected == case.name() {

@@ -38,6 +38,7 @@ enum Phase {
     Saved,
     Form,
     Copying,
+    CheckingDuplicate,
     Expanded,
     Retrying,
     Keeping,
@@ -283,8 +284,8 @@ impl Driver {
         if stats.titles.last().map(String::as_str) != Some(state) {
             stats.titles.push(state.to_owned());
         }
-        if data.case.extra() {
-            return self.extra(main, state, data, elapsed - visible);
+        if data.case.extra() || data.case == Case::Duplicate {
+            return self.extra(main, state, data, elapsed - visible, stats);
         }
         if let Some(path) = &data.capture
             && !self.captured
@@ -390,6 +391,7 @@ impl Driver {
             | Case::Error
             | Case::Settings
             | Case::Batch
+            | Case::Duplicate
             | Case::Keep
             | Case::Retry
                 if matches!(self.phase, Phase::Closing) =>

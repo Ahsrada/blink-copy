@@ -78,6 +78,165 @@ fn applies_one_conflict_answer_to_the_remaining_items_of_one_job() {
 }
 
 #[test]
+fn same_name_inputs_allow_numbering_but_never_replace_an_earlier_move() {
+    for operation in [Operation::Copy, Operation::Move] {
+        for action in [Policy::KeepBoth, Policy::Skip, Policy::Overwrite] {
+            let dir = Temp::new();
+            let mut req = dir.request();
+            req.operation = operation;
+            req.verify = false;
+            fs::remove_file(req.destination.join("a")).unwrap();
+            fs::create_dir(dir.0.join("second")).unwrap();
+            req.sources[1] = dir.0.join("second/a");
+            fs::write(&req.sources[1], b"second").unwrap();
+            let mut asked = false;
+            let result = run(&req, &Progress::default(), |c| {
+                asked = true;
+                assert!(c.protected.is_some());
+                Ok(Decision { action, all: true })
+            });
+            assert!(asked);
+            assert_eq!(result.is_err(), action == Policy::Overwrite);
+            assert_eq!(fs::read(req.destination.join("a")).unwrap(), b"source");
+            assert_eq!(req.sources[0].exists(), operation == Operation::Copy);
+            let numbered = req.destination.join("a (2)");
+            if action == Policy::KeepBoth {
+                assert_eq!(fs::read(numbered).unwrap(), b"second");
+                assert_eq!(req.sources[1].exists(), operation == Operation::Copy);
+            } else {
+                assert!(!numbered.exists());
+                assert_eq!(fs::read(&req.sources[1]).unwrap(), b"second");
+            }
+        }
+    }
+}
+
+#[test]
+fn active_target_writer_still_allows_non_destructive_choices() {
+    for policy in [
+        Policy::Skip,
+        Policy::KeepBoth,
+        Policy::Ask,
+        Policy::Overwrite,
+    ] {
+        let dir = Temp::new();
+        let mut req = dir.request();
+        req.policy = policy;
+        req.sources.truncate(1);
+        let target = req.destination.join("a");
+        let _writer = File::options().write(true).open(&target).unwrap();
+        let mut asked = false;
+        let result = run(&req, &Progress::default(), |c| {
+            asked = true;
+            assert!(c.protected.is_some());
+            Ok(Decision {
+                action: Policy::KeepBoth,
+                all: false,
+            })
+        });
+        assert_eq!(asked, policy == Policy::Ask);
+        assert_eq!(result.is_err(), policy == Policy::Overwrite);
+        assert_eq!(fs::read(target).unwrap(), b"unrelated");
+        let numbered = req.destination.join("a (2)");
+        if matches!(policy, Policy::KeepBoth | Policy::Ask) {
+            assert_eq!(fs::read(numbered).unwrap(), b"source");
+        } else {
+            assert!(!numbered.exists());
+        }
+    }
+}
+
+#[test]
+fn overwrite_all_does_not_cover_new_changed_or_replaced_selected_targets() {
+    for change in ["new", "changed", "replaced"] {
+        let dir = Temp::new();
+        let mut req = dir.request();
+        req.operation = Operation::Move;
+        let second = req.destination.join("b");
+        if change == "new" {
+            fs::remove_file(&second).unwrap();
+        }
+        let mut prompts = 0;
+        run(&req, &Progress::default(), |c| {
+            prompts += 1;
+            if prompts == 1 {
+                assert!(c.protected.is_none());
+                if change == "replaced" {
+                    fs::rename(&second, dir.0.join("old"))?;
+                }
+                fs::write(&second, b"late writer")?;
+                Ok(Decision {
+                    action: Policy::Overwrite,
+                    all: true,
+                })
+            } else {
+                assert!(c.protected.is_some());
+                Ok(Decision {
+                    action: Policy::Skip,
+                    all: false,
+                })
+            }
+        })
+        .unwrap();
+        assert_eq!(prompts, 2);
+        assert_eq!(fs::read(second).unwrap(), b"late writer");
+        assert_eq!(fs::read(&req.sources[1]).unwrap(), b"source");
+    }
+}
+
+#[test]
+fn confirmed_replacement_with_named_streams_retires_only_the_old_file() {
+    for operation in [Operation::Copy, Operation::Move] {
+        let dir = Temp::new();
+        let mut req = dir.request();
+        req.operation = operation;
+        req.sources.truncate(1);
+        let previous = dir.0.join("dest/a:old");
+        let incoming = dir.0.join("./a:new");
+        fs::write(&previous, b"old stream").unwrap();
+        fs::write(&incoming, b"new stream").unwrap();
+        run(&req, &Progress::default(), |c| {
+            assert!(c.protected.is_none());
+            Ok(Decision {
+                action: Policy::Overwrite,
+                all: false,
+            })
+        })
+        .unwrap();
+        assert_eq!(fs::read(dir.0.join("dest/a:new")).unwrap(), b"new stream");
+        assert!(!previous.try_exists().unwrap());
+        assert_eq!(fs::read_dir(&req.destination).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn overwrite_checks_named_streams_from_consent_to_publication() {
+    for operation in [Operation::Copy, Operation::Move] {
+        let dir = Temp::new();
+        let mut req = dir.request();
+        req.operation = operation;
+        req.sources.truncate(1);
+        let pinned = dir.0.join("dest/a:original");
+        let late = dir.0.join("dest/a:late");
+        fs::write(&pinned, b"original").unwrap();
+        let result = run(&req, &Progress::default(), |c| {
+            assert!(c.protected.is_none());
+            assert!(fs::write(&pinned, b"modified").is_err());
+            fs::write(&late, b"late")?;
+            Ok(Decision {
+                action: Policy::Overwrite,
+                all: false,
+            })
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&req.sources[0]).unwrap(), b"source");
+        assert_eq!(fs::read(req.destination.join("a")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(pinned).unwrap(), b"original");
+        assert_eq!(fs::read(late).unwrap(), b"late");
+    }
+}
+
+#[test]
 fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
     let dir = Temp::new();
     let mut request = dir.request();
@@ -104,7 +263,8 @@ fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
         job.transfer_root(
             &Root {
                 path,
-                id,
+                source: Selected::new(id, &meta),
+                target: target_stamp(&target.join("a")).unwrap(),
                 files: 1,
                 bytes: meta.len(),
             },

@@ -132,7 +132,7 @@ fn position(s: &Snapshot) -> u32 {
     value.min(999)
 }
 
-fn status(s: &Snapshot) -> &'static str {
+pub(super) fn status(s: &Snapshot) -> &'static str {
     match s.status {
         Status::Queued if s.identifying => "선택 확인 중",
         Status::Queued => "대기 중",
@@ -283,7 +283,9 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()>
     ui.place(TargetMeta, 74, 239, 474, 22);
     ui.text(
         ConflictHint,
-        if !same {
+        if let Some(reason) = c.protected {
+            reason
+        } else if !same {
             "파일과 폴더는 서로 덮어쓸 수 없습니다."
         } else if c.source_dir {
             "폴더 병합 시 기존 폴더 안에 원본 항목을 추가합니다."
@@ -303,7 +305,7 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()>
             "덮어쓰기"
         },
     );
-    ui.enable(Replace, same);
+    ui.enable(Replace, same && c.protected.is_none());
     ui.place(Replace, 268, 356, 117, 32);
     ui.enable(Cancel, true);
     ui.place(Cancel, 431, 356, 117, 32);

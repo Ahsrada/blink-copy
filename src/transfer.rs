@@ -60,6 +60,7 @@ pub(crate) struct Conflict {
     pub target_modified: Option<SystemTime>,
     pub source_dir: bool,
     pub target_dir: bool,
+    pub protected: Option<&'static str>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Decision {
@@ -90,7 +91,8 @@ fn inspect(path: &Path) -> io::Result<(FileId, Metadata)> {
 // starting any writes, including nested selections and destinations via aliases.
 struct Root {
     path: PathBuf,
-    id: FileId,
+    source: Selected,
+    target: Option<Selected>,
     files: u64,
     bytes: u64,
 }
@@ -217,9 +219,11 @@ fn plan(
         }
         let name = path.file_name().unwrap();
         let target = dest.join(name);
+        let source = Selected::new(id, &m);
+        let prior = target_stamp(&target)?;
         if let Some(selection) = selected {
             let index = roots.len();
-            if selection.sources.get(index) != Some(&Selected::new(id, &m)) {
+            if selection.sources.get(index) != Some(&source) {
                 return Err(issue(
                     ErrorKind::InvalidData,
                     &path,
@@ -227,7 +231,7 @@ fn plan(
                 ));
             }
             if let Some(previous) = selection.targets.get(index)
-                && &target_stamp(&target)? != previous
+                && &prior != previous
             {
                 return Err(issue(
                     ErrorKind::InvalidData,
@@ -236,29 +240,30 @@ fn plan(
                 ));
             }
         }
-        if req.policy != Policy::KeepBoth && !names.insert(name.to_string_lossy().to_lowercase()) {
+        if !matches!(req.policy, Policy::KeepBoth | Policy::Ask)
+            && !names.insert(name.to_string_lossy().to_lowercase())
+        {
             return Err(issue(
                 ErrorKind::AlreadyExists,
                 &target,
                 "선택한 항목의 이름이 중복됩니다. 두 항목 모두 유지를 선택하세요.",
             ));
         }
-        match fs::symlink_metadata(&target) {
-            Ok(_) if win32::file_id(&target)? == id => {
+        match &prior {
+            Some(item) if item.id == id => {
                 return Err(issue(
                     ErrorKind::AlreadyExists,
                     &target,
                     "원본과 대상이 같습니다.",
                 ));
             }
-            Ok(_) if req.policy == Policy::Refuse => {
+            Some(_) if req.policy == Policy::Refuse => {
                 return Err(issue(ErrorKind::AlreadyExists, &target, "이미 존재합니다."));
             }
-            Ok(_) => {
-                existing.insert(win32::file_id(&target)?);
+            Some(item) => {
+                existing.insert(item.id);
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+            None => {}
         }
         let (files, bytes) = if m.is_dir() {
             count(&path, state)?
@@ -269,13 +274,14 @@ fn plan(
         state.total_bytes.fetch_add(bytes, Relaxed);
         roots.push(Root {
             path,
-            id,
+            source,
+            target: prior,
             files,
             bytes,
         });
     }
     for root in &roots {
-        if existing.contains(&root.id) {
+        if existing.contains(&root.source.id) {
             return Err(issue(
                 ErrorKind::InvalidInput,
                 &root.path,
@@ -319,6 +325,24 @@ fn numbered(path: &Path, n: u32, folder: bool) -> PathBuf {
 struct Approval {
     id: FileId,
     _pin: File,
+    streams: Option<verify::ReplacementStreams>,
+}
+
+impl Approval {
+    fn file(&self) -> io::Result<(&FileId, &verify::ReplacementStreams)> {
+        Ok((
+            &self.id,
+            self.streams.as_ref().ok_or(ErrorKind::InvalidInput)?,
+        ))
+    }
+}
+
+// Non-destructive choices only need identity and metadata. An active writer
+// must never turn a failed write-exclusion lock into replacement consent.
+struct Existing {
+    id: FileId,
+    meta: Metadata,
+    approval: Result<Approval, &'static str>,
 }
 
 struct Job<'a, F> {
@@ -332,16 +356,54 @@ struct Job<'a, F> {
 }
 
 impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
+    fn existing(&self, path: &Path, directory: bool, root: Option<&Root>) -> io::Result<Existing> {
+        let sharing =
+            FILE_SHARE_READ | FILE_SHARE_DELETE | if directory { FILE_SHARE_WRITE } else { 0 };
+        let (file, id, meta) = if matches!(self.policy, Policy::Ask | Policy::Overwrite)
+            && let Ok((pin, meta)) = copy::pin(path, sharing)
+        {
+            let id = win32::handle_id(&pin)?;
+            (Some(pin), id, meta)
+        } else {
+            let (id, meta) = inspect(path)?;
+            (None, id, meta)
+        };
+        let approval = if self.published.contains(&id) {
+            Err("이 작업에서 이미 반영한 항목입니다. 둘 다 유지하거나 건너뛰세요.")
+        } else if directory != meta.is_dir() {
+            Err("파일과 폴더는 서로 덮어쓸 수 없습니다.")
+        } else if root.is_some_and(|r| r.target.as_ref() != Some(&Selected::new(id, &meta))) {
+            Err("작업 준비 후 대상이 변경되어 덮어쓸 수 없습니다.")
+        } else if !directory
+            && file
+                .as_ref()
+                .is_some_and(|f| fsops::check_replacement(f).is_err())
+        {
+            Err("대상의 읽기 전용 속성 또는 하드링크를 확인할 수 없거나 교체가 제한됩니다.")
+        } else if let Some(pin) = file {
+            (!directory)
+                .then(|| verify::pin_replacement(path))
+                .transpose()
+                .map(|streams| Approval {
+                    id,
+                    _pin: pin,
+                    streams,
+                })
+                .map_err(|_| "대상의 데이터 스트림을 보호할 수 없어 덮어쓸 수 없습니다.")
+        } else {
+            Err("대상을 잠글 수 없어 덮어쓸 수 없습니다.")
+        };
+        Ok(Existing { id, meta, approval })
+    }
+
     fn decide(
         &mut self,
         src: &Path,
         target: &Path,
         source: &Metadata,
-        existing: &Metadata,
+        target_info: &Existing,
     ) -> io::Result<Policy> {
-        if self.policy != Policy::Ask {
-            return Ok(self.policy);
-        }
+        let existing = &target_info.meta;
         let decision = (self.ask)(&Conflict {
             source: src.to_path_buf(),
             target: target.to_path_buf(),
@@ -351,6 +413,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             target_modified: existing.modified().ok(),
             source_dir: source.is_dir(),
             target_dir: existing.is_dir(),
+            protected: target_info.approval.as_ref().err().copied(),
         })?;
         self.state.check()?;
         if decision.all {
@@ -365,7 +428,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         while let Some((src, parent, selection)) = current.take() {
             self.state.check()?;
             let (id, meta) = inspect(&src)?;
-            if selection.is_some_and(|r| r.id != id) {
+            if selection.is_some_and(|r| r.source != Selected::new(id, &meta)) {
                 return Err(issue(
                     ErrorKind::InvalidData,
                     &src,
@@ -389,21 +452,19 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                         continue;
                     }
                     Ok(_) => {
-                        let (pin, existing) = copy::pin(
-                            &target,
-                            FILE_SHARE_READ
-                                | FILE_SHARE_DELETE
-                                | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
-                        )?;
-                        let target_id = win32::handle_id(&pin)?;
-                        if target_id == id {
+                        let existing = self.existing(&target, meta.is_dir(), selection)?;
+                        if existing.id == id {
                             return Err(issue(
                                 ErrorKind::AlreadyExists,
                                 &target,
                                 "원본과 대상이 같습니다.",
                             ));
                         }
-                        let displayed = if self.policy == Policy::Ask {
+                        let ask = self.policy == Policy::Ask
+                            || (self.req.policy == Policy::Ask
+                                && self.policy == Policy::Overwrite
+                                && existing.approval.is_err());
+                        let action = if ask {
                             let guard = copy::pin(
                                 &src,
                                 FILE_SHARE_READ
@@ -417,11 +478,12 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                                     "확인할 원본이 바뀌었습니다.",
                                 ));
                             }
-                            &consent_source.insert(guard).1
+                            let displayed = &consent_source.insert(guard).1;
+                            self.decide(&src, &target, displayed, &existing)?
                         } else {
-                            &meta
+                            self.policy
                         };
-                        match self.decide(&src, &target, displayed, &existing)? {
+                        match action {
                             Policy::Skip => {
                                 let (skipped, size) = if let Some(root) = selection {
                                     (root.files, root.bytes)
@@ -438,20 +500,10 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                                 target = numbered(&natural, suffix, meta.is_dir());
                                 continue;
                             }
-                            Policy::Overwrite if meta.is_dir() == existing.is_dir() => {
-                                // A case-sensitive source or a short-name alias can
-                                // map two different inputs to one destination.
-                                if self.published.contains(&target_id) {
-                                    return Err(issue(
-                                        ErrorKind::AlreadyExists,
-                                        &target,
-                                        "이 작업에서 이미 반영한 항목입니다. 중복 원본을 보존했습니다.",
-                                    ));
-                                }
-                                approved = Some(Approval {
-                                    id: target_id,
-                                    _pin: pin,
-                                });
+                            Policy::Overwrite => {
+                                approved = Some(existing.approval.map_err(|reason| {
+                                    issue(ErrorKind::AlreadyExists, &target, reason)
+                                })?);
                             }
                             _ => {
                                 return Err(issue(
@@ -521,9 +573,8 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         let dest_parent = target
             .parent()
             .ok_or_else(|| Error::other("대상 폴더 없음"))?;
-        let approved = approval.map(|a| &a.id);
         let moving = self.req.operation == Operation::Move;
-        let merging = meta.is_dir() && approved.is_some();
+        let merging = meta.is_dir() && approval.is_some();
         if moving && !merging && win32::same_volume(&id, &self.destination_id) {
             let (files, bytes) = match root {
                 Some(r) => (r.files, r.bytes),
@@ -532,7 +583,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             };
             let handle = fsops::for_rename(src, &id, meta.is_dir())?;
             self.state.check()?;
-            fsops::publish(&handle, target, approved)?;
+            fsops::publish_guarded(&handle, target, approval.map(Approval::file).transpose()?)?;
             self.published.insert(id);
             self.state.files.fetch_add(files, Relaxed);
             self.state.bytes.fetch_add(bytes, Relaxed);
@@ -547,7 +598,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         }
         if !moving
             && !self.req.verify
-            && approved.is_none()
+            && approval.is_none()
             && target.file_name() == src.file_name()
             && root.is_some()
         {
@@ -565,7 +616,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             let dest_pin = copy::pin_destination(target)?;
             let dest_id = win32::handle_id(&dest_pin)?;
             self.published.insert(dest_id);
-            if approved.is_some_and(|expected| *expected != dest_id) {
+            if approval.is_some_and(|expected| expected.id != dest_id) {
                 return Err(issue(
                     ErrorKind::InvalidData,
                     target,
@@ -584,7 +635,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         let dest_id = staged::publish_copy(
             src,
             target,
-            approved,
+            approval.map(Approval::file).transpose()?,
             self.state,
             moving || self.req.verify,
             moving,
@@ -639,7 +690,7 @@ pub(crate) fn run_checked(
         }
         let roots = plan(req, &dest, state, selected)?;
         if let Some(retry) = retry
-            && !matches!(roots.as_slice(),[root] if root.id==retry.source_id() && root.path==retry.source && dest==retry.destination)
+            && !matches!(roots.as_slice(),[root] if root.source.id==retry.source_id() && root.path==retry.source && dest==retry.destination)
         {
             return Err(issue(
                 ErrorKind::InvalidData,

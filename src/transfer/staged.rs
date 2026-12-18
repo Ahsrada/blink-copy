@@ -55,7 +55,7 @@ fn flush_for_move(file: File, path: &Path, id: &FileId) -> io::Result<File> {
 pub(super) fn publish_copy(
     source: &Path,
     target: &Path,
-    approved: Option<&FileId>,
+    approved: Option<(&FileId, &verify::ReplacementStreams)>,
     state: &Progress,
     verify: bool,
     moving: bool,
@@ -77,7 +77,7 @@ pub(super) fn publish_copy(
             None
         };
         state.check()?;
-        fsops::publish(&file, target, approved)
+        fsops::publish_guarded(&file, target, approved)
     })();
     if let Err(error) = result {
         if fsops::preserve_on_error(&error) {

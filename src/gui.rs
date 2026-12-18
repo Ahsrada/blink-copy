@@ -51,7 +51,7 @@ struct App {
     previous: Page,
     selected: JobId,
     // Job requests never change. Only rebuild the selector on a state change.
-    listed: Vec<(Status, bool)>,
+    listed: Vec<&'static str>,
     expanded: bool,
     // Never reply to a newer prompt with an action from the previous one.
     prompt: Option<(JobId, u64)>,
@@ -349,7 +349,7 @@ impl App {
         }
         let all = self.ui.checked(Id::All);
         if action == Policy::Overwrite {
-            if c.source_dir != c.target_dir {
+            if c.protected.is_some() || c.source_dir != c.target_dir {
                 return Ok(());
             }
             let text = if all {
@@ -570,7 +570,7 @@ impl App {
             (Page::Jobs, Some(s)) => {
                 if !self.ui.open_combo(Id::Selector) {
                     let index = (s.id - 1) as usize;
-                    let states = snapshots.iter().map(|j| (j.status, j.totals_known));
+                    let states = snapshots.iter().map(view::status);
                     if !states.clone().eq(self.listed.iter().copied()) {
                         let labels: Vec<_> = snapshots.iter().map(view::label).collect();
                         self.ui.combo(Id::Selector, &labels, index)?;
