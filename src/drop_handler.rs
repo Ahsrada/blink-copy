@@ -1,5 +1,5 @@
-//! Apartment-threaded Explorer drop handler. No keyboard hook, clipboard
-//! listener, shell file I/O or copy engine runs here. The EXE owns each job.
+//! Apartment-threaded Explorer drop handler. Inspect selection metadata only.
+//! The EXE owns each accepted transfer. No keyboard hook or clipboard listener.
 #[path = "drop_handler/data.rs"]
 mod data;
 #[path = "drop_handler/launch.rs"]

@@ -13,6 +13,7 @@ use windows_sys::{
     Win32::{
         Foundation::{E_ABORT, E_NOINTERFACE, E_POINTER},
         Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES},
+        UI::Shell::COPYENGINE_S_DONT_PROCESS_CHILDREN,
     },
     core::{IID_IUnknown, IUnknown_Vtbl},
 };
@@ -21,6 +22,8 @@ const IID: GUID = GUID::from_u128(0x04b0f1a7_9490_44bc_96e1_4296a31252e2);
 static MASK: AtomicU32 = AtomicU32::new(0);
 static MOVE_RESULT: AtomicI32 = AtomicI32::new(0);
 static COPY_RESULT: AtomicI32 = AtomicI32::new(0);
+static POSTS: AtomicU32 = AtomicU32::new(0);
+static POSTS_OK: AtomicU32 = AtomicU32::new(0);
 static VETO: AtomicU32 = AtomicU32::new(0);
 static WATCH: OnceLock<Vec<u16>> = OnceLock::new();
 static VISIBLE: AtomicU32 = AtomicU32::new(0);
@@ -126,6 +129,12 @@ extern "system" fn post<const FLAG: u32>(
     h: HRESULT,
     _: Ptr,
 ) -> HRESULT {
+    POSTS.fetch_add(1, Relaxed);
+    // Same-volume file moves may report this success code instead of S_OK.
+    // The probe also verifies both paths, the file ID and actual bytes.
+    if h == 0 || (FLAG == MOVE && h == COPYENGINE_S_DONT_PROCESS_CHILDREN) {
+        POSTS_OK.fetch_add(1, Relaxed);
+    }
     if FLAG == MOVE {
         MOVE_RESULT.store(h, Relaxed);
     }
@@ -187,9 +196,14 @@ static TABLE: Table = Table {
 static INTERFACE: &Table = &TABLE;
 pub(super) fn begin() -> Ptr {
     MASK.store(0, Relaxed);
+    POSTS.store(0, Relaxed);
+    POSTS_OK.store(0, Relaxed);
     VETO.store(0, Relaxed);
     VISIBLE.store(0, Relaxed);
     std::ptr::addr_of!(INTERFACE).cast_mut().cast()
+}
+pub(super) fn post_counts() -> (u32, u32) {
+    (POSTS.load(Relaxed), POSTS_OK.load(Relaxed))
 }
 pub(super) fn reject_copy(path: &std::path::Path, before: bool) -> Ptr {
     use std::os::windows::ffi::OsStrExt;

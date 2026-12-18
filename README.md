@@ -4,9 +4,9 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.1](https://github.com/Ahsrada/blink-copy/releases/download/0.1.1/blink-copy-0.1.1-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.1)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.1/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
+**[Windows x64 다운로드 · 0.1.2](https://github.com/Ahsrada/blink-copy/releases/download/0.1.2/blink-copy-0.1.2-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.2)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.2/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
-![Blink Copy 0.1.1의 80px 높이 전송 속도 그래프 미리보기](docs/images/progress.png)
+![Blink Copy의 80px 높이 전송 속도 그래프 미리보기](docs/images/progress.png)
 
 ## 처음 사용하기
 
@@ -25,17 +25,18 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 **설정 → 기본 복사를 Blink Copy로 변경**을 켜세요. 처음에는 꺼져 있으며 현재 사용자에게 즉시 적용됩니다. 다른 복사 프로그램의 자동 연동은 먼저 꺼 두세요.
 
-| 탐색기 조작 | Blink Copy 동작 |
-| --- | --- |
-| Ctrl+C → Ctrl+V | 복사 |
-| Ctrl+X → Ctrl+V | 이동 |
-| 다른 드라이브로 왼쪽 드래그 | 기본적으로 복사 |
-| 같은 드라이브의 다른 폴더로 왼쪽 드래그 | 기본적으로 이동 |
+0.1.2부터 **같은 볼륨 안의 이동은 Windows 탐색기가 처리합니다.** Blink Copy는 복사와 다른 볼륨으로의 이동을 맡습니다.
 
-짧은 작업은 진행 창 없이 끝납니다. 드래그할 때는 탐색기가 선택한 복사·이동 동작을 따릅니다. 연동할 수 없는 대상이나 동작은 탐색기에 맡깁니다.
+| 탐색기 조작 | 같은 볼륨 안에서 | 다른 볼륨으로 |
+| --- | --- | --- |
+| Ctrl+C → Ctrl+V 또는 Ctrl+왼쪽 드래그 | 복사 (Blink Copy) | 복사 (Blink Copy) |
+| Ctrl+X → Ctrl+V 또는 Shift+왼쪽 드래그 | 이동 (탐색기) | 이동 (Blink Copy) |
+| 왼쪽 드래그 기본 동작 | 이동 (탐색기) | 복사 (Blink Copy) |
+
+여러 항목을 이동할 때는 모든 원본이 대상과 다른 볼륨에 있을 때만 Blink Copy가 처리합니다. 그 외의 이동과 지원하지 않는 작업은 탐색기에 맡깁니다. Blink Copy의 짧은 작업은 진행 창 없이 끝납니다.
 
 > [!WARNING]
-> **Blink Copy 작업은 탐색기의 Ctrl+Z로 되돌릴 수 없습니다.** Ctrl+Z를 누르면 앞서 Windows에서 수행한 다른 작업이 취소될 수 있습니다. 실행 취소가 필요한 작업은 시작 전에 연동을 끄세요.
+> **Blink Copy가 처리한 작업은 탐색기의 Ctrl+Z로 되돌릴 수 없습니다.** Ctrl+Z를 누르면 앞서 Windows에서 수행한 다른 작업이 취소될 수 있습니다. Windows가 처리한 작업은 탐색기의 실행 취소 메뉴에서 확인하세요.
 
 창을 닫아도 연동 설정은 유지됩니다. Windows 기본 복사로 돌아가거나 프로그램을 업데이트·이동·삭제하려면 **기존 실행 파일에서 먼저 연동을 끄세요.** [연동 해제와 제거 방법](docs/guide.md#연동-해제와-제거)
 
@@ -49,7 +50,7 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. 주요 복사·이동 기능은 Windows 10 22H2와 로컬 NTFS에서 검증했습니다. **0.1.1은 코드 서명이 없는 평가판**입니다. Windows 11의 탐색기 연동은 추가 검증이 필요합니다.
+Windows 10·11 x64용입니다. 주요 복사·이동 기능은 Windows 10 22H2와 로컬 NTFS에서 검증했습니다. **0.1.2는 코드 서명이 없는 평가판**입니다. Windows 11의 탐색기 연동은 추가 검증이 필요합니다.
 
 정션과 심볼릭 링크, 온라인 전용 파일, 압축 파일 내부와 가상 폴더는 탐색기에서 처리하세요. 폴더의 추가 스트림, 소유권, 접근 권한과 하드링크 관계까지 보존해야 하는 백업에는 적합하지 않습니다. [지원 제한](docs/guide.md#지원-제한) · [데이터 보호 방식](docs/transfer.md)
 

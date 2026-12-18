@@ -2,8 +2,13 @@
 //! an unrelated job and must never be used to infer drop inputs.
 use std::{
     ffi::{OsString, c_void},
+    fs::File,
     mem::offset_of,
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+        io::AsRawHandle,
+    },
     path::{Path, PathBuf},
     slice,
     time::{Duration, Instant},
@@ -12,10 +17,11 @@ use windows_sys::{
     Win32::{
         Foundation::{DV_E_CLIPFORMAT, DV_E_FORMATETC, HGLOBAL, S_FALSE, S_OK},
         Storage::FileSystem::{
-            FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-            FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileAttributesW,
-            INVALID_FILE_ATTRIBUTES,
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_FLAG_BACKUP_SEMANTICS, GetDriveTypeW, GetFileAttributesW,
+            GetFileInformationByHandle, INVALID_FILE_ATTRIBUTES,
         },
         System::{
             Com::{DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL},
@@ -36,6 +42,7 @@ use windows_sys::{
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FILES: usize = 10_000;
 const MAX_PATH_UNITS: usize = 32_767;
+const SELECTION_BUDGET: Duration = Duration::from_millis(200);
 type Ptr = *mut c_void;
 
 // IDataObject (ObjIdl.h), through QueryGetData.
@@ -161,7 +168,7 @@ fn matching_selection(data: &[u8], sources: &[PathBuf], start: Instant) -> Optio
     let mut absolute = parent[..parent.len() - 2].to_vec();
     let mut buffer = vec![0u16; MAX_PATH_UNITS + 1];
     for (i, src) in sources.iter().enumerate() {
-        if start.elapsed() > Duration::from_millis(200) {
+        if start.elapsed() > SELECTION_BUDGET {
             return None;
         }
         let child = pidl(data, dword(data, 8 + i * 4)? as usize, header)?;
@@ -211,12 +218,15 @@ impl Effects {
         };
         // Bare HDROP providers can have their own source-disposition logic.
         // Never turn a rejected Move into Copy, or signal deletion via SetData.
-        let allowed = if shell_items {
-            requested
+        if shell_items {
+            Some(Self(requested))
         } else {
-            requested & DROPEFFECT_COPY
-        };
-        (allowed != 0).then_some(Self(allowed))
+            Self(requested).without_move()
+        }
+    }
+
+    fn without_move(self) -> Option<Self> {
+        self.accepts(false).then_some(Self(DROPEFFECT_COPY))
     }
 
     pub(super) fn accepts(self, moving: bool) -> bool {
@@ -309,6 +319,54 @@ fn ordinary(path: &Path, drives: &mut u32) -> Option<bool> {
     Some(attr & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
+// Follow directory mount points and SUBST aliases. Compare the same volume
+// serial as the transfer engine; equal or unavailable IDs stay with Explorer.
+fn volume(directory: &Path) -> Option<u32> {
+    let dir = File::options()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(directory)
+        .ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the directory handle and writable output live through the call.
+    if unsafe { GetFileInformationByHandle(dir.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0
+    {
+        return None;
+    }
+    Some(info.dwVolumeSerialNumber)
+}
+
+fn cross_volume_move(
+    sources: &[PathBuf],
+    dest: &Path,
+    start: Instant,
+    mut lookup: impl FnMut(&Path) -> Option<u32>,
+) -> bool {
+    if sources.is_empty() || start.elapsed() > SELECTION_BUDGET {
+        return false;
+    }
+    let Some(target) = lookup(dest) else {
+        return false;
+    };
+    // ordinary() excludes reparse points at the leaf. A regular selection
+    // from one folder therefore needs just one source directory lookup.
+    let mut previous = None;
+    for source in sources {
+        let Some(parent) = source.parent() else {
+            return false;
+        };
+        if previous == Some(parent) {
+            continue;
+        }
+        if start.elapsed() > SELECTION_BUDGET || lookup(parent).is_none_or(|id| id == target) {
+            return false;
+        }
+        previous = Some(parent);
+    }
+    start.elapsed() <= SELECTION_BUDGET
+}
+
 /// # Safety
 /// The PIDL and IDataObject must be borrowed from this IShellExtInit::Initialize
 /// call, on its apartment thread. No borrowed data escapes.
@@ -354,11 +412,11 @@ pub(super) unsafe fn extract(
         None => 0,
     };
     let shell_items = object.offered(CFSTR_SHELLIDLIST)?;
-    let effects = Effects::from_preference(effect, shell_items.is_some())?;
+    let mut effects = Effects::from_preference(effect, shell_items.is_some())?;
     let sources = paths(&object.read(CF_HDROP, MAX_BYTES)?)?;
     let start = Instant::now();
     for src in &sources {
-        if start.elapsed() > Duration::from_millis(200)
+        if start.elapsed() > SELECTION_BUDGET
             || src
                 .parent()?
                 .as_os_str()
@@ -370,6 +428,11 @@ pub(super) unsafe fn extract(
     }
     if effects.accepts(true) {
         matching_selection(&object.read(shell_items?, MAX_BYTES)?, &sources, start)?;
+        // Leave the entire Move to Explorer if any source is local to the
+        // destination. Ctrl-drag may still explicitly select Copy.
+        if !cross_volume_move(&sources, &dest, start, volume) {
+            effects = effects.without_move()?;
+        }
     }
     Some((sources, dest, effects))
 }
@@ -377,6 +440,64 @@ pub(super) unsafe fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_move_never_turns_a_cut_into_a_copy() {
+        let cut = Effects::from_preference(DROPEFFECT_MOVE, true).unwrap();
+        assert_eq!(cut.without_move(), None);
+        let drag = Effects::from_preference(0, true)
+            .unwrap()
+            .without_move()
+            .unwrap();
+        assert!(drag.accepts(false));
+        assert!(!drag.accepts(true));
+    }
+
+    #[test]
+    fn only_move_a_whole_selection_known_to_cross_volumes() {
+        let dest = Path::new(r"D:\target");
+        let lookup = |path: &Path| match path.to_str()? {
+            r"D:\target" | r"Z:\alias" => Some(1),
+            r"D:\mounted\data" => Some(2),
+            r"E:\other" => Some(3),
+            _ => None,
+        };
+        let cross = |files: &[&str]| {
+            let files = files.iter().map(PathBuf::from).collect::<Vec<_>>();
+            cross_volume_move(&files, dest, Instant::now(), lookup)
+        };
+        assert!(cross(&[r"D:\mounted\data\a", r"E:\other\b"]));
+        assert!(!cross(&[r"Z:\alias\a"]));
+        assert!(!cross(&[r"E:\other\a", r"Z:\alias\b"]));
+        assert!(!cross(&[r"E:\other\a", r"F:\unknown\b"]));
+        let files = [PathBuf::from(r"E:\other\a")];
+        assert!(!cross_volume_move(
+            &files,
+            Path::new(r"F:\unknown"),
+            Instant::now(),
+            lookup
+        ));
+        assert!(!cross_volume_move(
+            &files,
+            dest,
+            Instant::now() - Duration::from_secs(1),
+            lookup
+        ));
+    }
+
+    #[test]
+    fn one_source_volume_lookup_per_folder_for_large_selections() {
+        let files = (0..MAX_FILES)
+            .map(|n| PathBuf::from(format!(r"D:\source\{n}.txt")))
+            .collect::<Vec<_>>();
+        let dest = Path::new(r"E:\target");
+        let mut lookups = 0;
+        assert!(cross_volume_move(&files, dest, Instant::now(), |dir| {
+            lookups += 1;
+            Some(u32::from(dir == dest))
+        }));
+        assert_eq!(lookups, 2);
+    }
 
     #[test]
     fn invalid_pidls_cannot_authorize_moves() {
@@ -399,8 +520,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn real_shell_selection_without_clipboard_or_copy() {
+    fn shell_selection(dest: &Path) -> Effects {
         use std::ptr::null_mut;
         use windows_sys::{
             Win32::{
@@ -425,7 +545,6 @@ mod tests {
         }
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = root.join("Cargo.toml");
-        let dest = root.join("src");
         let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
         let (mut pidl, mut item, mut data) = (null_mut(), null_mut(), null_mut());
         // SAFETY: all returned objects live on this test's STA until extraction
@@ -433,7 +552,7 @@ mod tests {
         let selection = unsafe {
             assert!(OleInitialize(null_mut()) >= 0);
             assert_eq!(
-                SHParseDisplayName(wide(&dest).as_ptr(), null_mut(), &mut pidl, 0, null_mut()),
+                SHParseDisplayName(wide(dest).as_ptr(), null_mut(), &mut pidl, 0, null_mut()),
                 S_OK
             );
             assert_eq!(
@@ -461,6 +580,26 @@ mod tests {
         let (files, folder, effects) = selection.unwrap();
         assert_eq!(files, [source]);
         assert_eq!(folder, dest);
+        effects
+    }
+
+    #[test]
+    fn real_shell_selection_without_clipboard_or_copy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dest = root.join("src");
+        assert_eq!(volume(&dest).unwrap(), volume(root).unwrap());
+        let effects = shell_selection(&dest);
+        assert!(effects.accepts(false));
+        assert!(!effects.accepts(true));
+    }
+
+    #[test]
+    #[ignore = "requires BLINK_TEST_DEST on a different local volume"]
+    fn real_cross_volume_shell_selection() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dest = PathBuf::from(std::env::var_os("BLINK_TEST_DEST").unwrap());
+        assert_ne!(volume(root).unwrap(), volume(&dest).unwrap());
+        let effects = shell_selection(&dest);
         assert!(effects.accepts(false));
         assert!(effects.accepts(true));
     }

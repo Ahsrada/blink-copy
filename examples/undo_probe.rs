@@ -1,10 +1,16 @@
 //! Windows Shell undo feasibility probe. The default run discards undo-enabled
 //! jobs after queueing and performs only separate no-undo operations.
 //! --safety tests callback isolation, content checks and name collisions.
-//! --record-move and --record-copy explicitly change the user's Shell history
+//! --move-safety compares sharing modes on new same-volume test files.
+//! --batch checks both batches without requesting Undo or waiting for input.
+//! --history, --record-move and --record-copy explicitly change Shell history
 //! and leave fixtures for manual Undo in a test session. Never sends keys.
 #[path = "undo_probe/callbacks.rs"]
 mod callbacks;
+#[path = "undo_probe/history.rs"]
+mod history;
+#[path = "undo_probe/move_safety.rs"]
+mod move_safety;
 #[path = "undo_probe/safety.rs"]
 mod safety;
 #[path = "undo_probe/sink.rs"]
@@ -107,6 +113,7 @@ fn item(path: &Path) -> io::Result<Interface> {
 enum Mode {
     QueueWithUndo,
     PerformWithoutUndo,
+    KeepNameWithoutUndo,
     RenameCollision,
     RecordMove,
     RecordCopy,
@@ -131,15 +138,22 @@ fn operation(flags: u32) -> io::Result<Interface> {
 }
 
 fn run(source: &Path, folder: &Path, moving: bool, mode: Mode) -> io::Result<()> {
+    run_many(&[source], folder, moving, mode)
+}
+
+fn run_many(sources: &[&Path], folder: &Path, moving: bool, mode: Mode) -> io::Result<()> {
     let flags = match mode {
         Mode::QueueWithUndo | Mode::RecordMove | Mode::RecordCopy => FLAGS | FOFX_ADDUNDORECORD,
-        Mode::PerformWithoutUndo => FLAGS,
+        Mode::PerformWithoutUndo | Mode::KeepNameWithoutUndo => FLAGS,
         Mode::RenameCollision => FLAGS | FOF_RENAMEONCOLLISION,
     };
-    let src = item(source)?;
+    let sink = sink::begin();
+    let items = sources
+        .iter()
+        .map(|p| item(p))
+        .collect::<io::Result<Vec<_>>>()?;
     let dest = item(folder)?;
     let op = operation(flags)?;
-    let sink = sink::begin();
     let mut cookie = 0;
     let mut result = None;
     let mut aborted = 0;
@@ -149,16 +163,20 @@ fn run(source: &Path, folder: &Path, moving: bool, mode: Mode) -> io::Result<()>
         let vt = &**op.0.cast::<*const Vtable>();
         check("Advise", (vt.advise)(op.0, sink, &mut cookie))?;
         let enqueue = if moving { vt.move_item } else { vt.copy_item };
-        let name = if matches!(mode, Mode::RecordMove | Mode::RecordCopy) {
-            assert_eq!(moving, matches!(mode, Mode::RecordMove));
-            null()
-        } else {
-            windows_sys::w!("final.bin")
+        let name = match mode {
+            Mode::RecordMove | Mode::RecordCopy => {
+                assert_eq!(moving, matches!(mode, Mode::RecordMove));
+                null()
+            }
+            Mode::KeepNameWithoutUndo => null(),
+            _ => windows_sys::w!("final.bin"),
         };
-        check("Queue", (enqueue)(op.0, src.0, dest.0, name, null_mut()))?;
+        for src in &items {
+            check("Queue", (enqueue)(op.0, src.0, dest.0, name, null_mut()))?;
+        }
         // Queued operations on a separate object are discarded, never performed.
         if !matches!(mode, Mode::QueueWithUndo) {
-            if matches!(mode, Mode::PerformWithoutUndo | Mode::RenameCollision) {
+            if !matches!(mode, Mode::RecordMove | Mode::RecordCopy) {
                 assert_eq!(flags & UNDO, 0);
             }
             result = Some((vt.perform)(op.0));
@@ -168,6 +186,7 @@ fn run(source: &Path, folder: &Path, moving: bool, mode: Mode) -> io::Result<()>
     }
     drop(op);
     let events = sink::events();
+    let (posted, succeeded) = sink::post_counts();
     println!(
         "{}",
         json!({
@@ -177,6 +196,9 @@ fn run(source: &Path, folder: &Path, moving: bool, mode: Mode) -> io::Result<()>
             "perform_result": result.map(|hr|format!("0x{hr:08X}")),
             "aborted": result.map(|_| aborted!=0),
             "callbacks": events,
+            "items_queued": items.len(),
+            "items_posted": posted,
+            "items_successful": succeeded,
             "post_copy_result": sink::copy_result().map(|hr|format!("0x{hr:08X}")),
             "post_move_result": sink::move_result().map(|hr|format!("0x{hr:08X}")),
             "undo_invoked":false
@@ -188,7 +210,15 @@ fn run(source: &Path, folder: &Path, moving: bool, mode: Mode) -> io::Result<()>
             return Err(io::Error::other("Shell operation aborted"));
         }
     }
-    sink::verify(moving, result.is_some())
+    sink::verify(moving, result.is_some())?;
+    if (items.len() > 1 || matches!(mode, Mode::KeepNameWithoutUndo))
+        && (posted as usize != items.len() || succeeded != posted)
+    {
+        return Err(io::Error::other(
+            "Expected one successful item callback per file",
+        ));
+    }
+    Ok(())
 }
 
 fn pin(path: &Path) -> io::Result<File> {
@@ -227,6 +257,15 @@ fn identity(path: &Path, bytes: &[u8]) -> io::Result<u64> {
         return Err(io::Error::other("Unexpected file contents"));
     }
     Ok((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow))
+}
+
+fn guard_copy(path: &Path) -> io::Result<(File, verify::ReplacementStreams)> {
+    let source = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    Ok((source, verify::pin_replacement(path)?))
 }
 
 fn record(root: &Path, token: u128, moving: bool) -> io::Result<()> {
@@ -271,12 +310,7 @@ fn record(root: &Path, token: u128, moving: bool) -> io::Result<()> {
     );
     io::stdout().flush()?;
     if !moving {
-        let _source = File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&src)?;
-        let _streams = verify::pin_replacement(&src)?;
+        let (_source, _streams) = guard_copy(&src)?;
         if identity(&src, &bytes)? != id {
             return Err(io::Error::other("Source changed before copy"));
         }
@@ -321,10 +355,13 @@ fn main() -> io::Result<()> {
         [] => "",
         [flag] if flag == "--record-move" => "--record-move",
         [flag] if flag == "--record-copy" => "--record-copy",
+        [flag] if flag == "--history" => "--history",
+        [flag] if flag == "--batch" => "--batch",
+        [flag] if flag == "--move-safety" => "--move-safety",
         [flag] if flag == "--safety" => "--safety",
         _ => {
             return Err(io::Error::other(
-                "usage: undo_probe.exe [--record-move | --record-copy | --safety]",
+                "usage: undo_probe.exe [--record-move | --record-copy | --history | --batch | --move-safety | --safety]",
             ));
         }
     };
@@ -335,7 +372,12 @@ fn main() -> io::Result<()> {
         )
     })?;
     let _sta = Apartment;
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    // A standalone --history binary can run in Windows Sandbox with no
+    // checkout or writable host data. Keep its files on the guest volume.
+    let mut target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    if option == "--history" && !target.try_exists()? {
+        target = std::env::temp_dir();
+    }
     let _target = pin(&target)?;
     let token = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -345,6 +387,12 @@ fn main() -> io::Result<()> {
     fs::create_dir(&root)?;
     let guard = pin(&root)?;
     eprintln!("Probe directory {}", root.display());
+    if matches!(option, "--history" | "--batch") {
+        return history::probe(&root, token, option == "--history");
+    }
+    if option == "--move-safety" {
+        return move_safety::probe(&root, token);
+    }
     if option == "--record-move" || option == "--record-copy" {
         return record(&root, token, option == "--record-move");
     }

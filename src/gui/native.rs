@@ -113,7 +113,7 @@ controls! {
     Theme: Combo = "",
     Session: Text = "저장하면 다음 실행에도 테마와 검증 설정을 유지합니다.",
     DefaultCopy: Check = "기본 복사를 Blink Copy로 변경",
-    ShellNote: Text = "탐색기 일반 폴더에서 Ctrl+V와 왼쪽 드래그에 바로 적용됩니다.",
+    ShellNote: Text = "탐색기 붙여넣기와 왼쪽 드래그 시 복사와 볼륨 간 이동에 적용됩니다.",
     ShellState: Text = "",
     UndoNote: Text = "Ctrl+Z는 Blink 복사·이동 대신 이전 Windows 작업을 취소할 수 있습니다.",
     Brand: Graphic = "",

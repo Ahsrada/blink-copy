@@ -58,7 +58,8 @@ Win32 진행 창과 설정, 최초 작업의 500ms 표시 지연을 구현했다
 
 - [x] [Windows 10 실기 검증](benchmarks/explorer-live.md)에서 Saetta 연동 켬·끔, 단일 EXE의 대상 폴더 판별과 드롭 등록, Windows와 자체 엔진의 Ctrl+Z 순서를 확인했다. Blink Copy 기본 입력 처리는 변경하지 않았다.
 - [x] [셸의 단일 파일 복사와 Ctrl+Z](benchmarks/ifileoperation-copy.md)를 실측했다. 스트림 검증, 새 이름으로 충돌 회피, 두 항목 중 첫 복사 전후의 거부, 작업별 콜백의 적용 범위를 확인했다.
-- [x] 설정에서 기본 복사와 이동을 함께 전환한다. [Windows 10 실기 시험](benchmarks/explorer-default.json)에서 Ctrl+C·Ctrl+X 후 Ctrl+V, 다른 볼륨·같은 볼륨 왼쪽 드래그, 해제 후 기본 복사 5건이 통과했다. 시험 종료 후 등록 해제를 확인했다.
+- [x] 0.1.0에서 설정으로 탐색기 연동을 전환하고 [Windows 10 실기 시험](benchmarks/explorer-default.json) 5건을 통과했다.
+- [x] 0.1.2부터 [탐색기 연동](explorer-integration.md)에서 복사와 볼륨 간 이동을 처리하고 같은 볼륨 안의 이동은 Windows에 맡긴다.
 - [ ] 다중 선택, 폴더, 중복 이름, 취소, 오른쪽 드래그, Windows 11에서의 동작을 확인한다. Blink 작업은 아직 탐색기 Ctrl+Z에 기록되지 않는다.
 
 - [x] 명시적 복사·이동, 클립보드, 우클릭 메뉴와 드롭, 설정에서 활성화·비활성화·등록 해제를 구현한다. 합성 입력, Windows HDROP과 모의 레지스트리로 검사했다.

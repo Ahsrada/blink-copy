@@ -4,6 +4,25 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.1.2 탐색기의 같은 볼륨 이동
+
+탐색기 연동에서 같은 볼륨의 이동은 Windows에 맡긴다. Blink Copy는 복사와 볼륨 간 이동을 처리한다. 여러 원본 중 하나라도 대상과 같은 볼륨이거나 판단이 불가능하면 탐색기가 전체 이동을 처리한다. [실행 취소 시험](benchmarks/explorer-undo.md)과 [탐색기 연동 범위](explorer-integration.md)에 근거와 제한을 기록했다.
+
+[배포 ZIP](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.2)의 파일 15개를 압축 전 원본과 대조했다. ZIP에서 꺼낸 EXE와 DLL의 해시를 확인하고 Windows Sandbox의 탐색기 10.0.19041.6159에서 아래 네 작업을 시험했다. 게스트에서는 사용자 등록을 확인한 후 같은 항목을 게스트 시스템 범위에도 등록했다. 호스트에는 등록하지 않았다.
+
+| 같은 볼륨에서 수행한 동작 | 처리 프로그램 | 직후 탐색기에서 Ctrl+Z 한 번 |
+|---|---|---|
+| Ctrl+C 후 Ctrl+V | Blink Copy | 복사본 유지, 앞선 Windows 시험 작업 취소 |
+| Ctrl+X 후 Ctrl+V | Windows 탐색기 | 방금 이동한 파일만 원래 경로로 복귀 |
+| Ctrl을 누르고 왼쪽 드래그 | Blink Copy | 복사본 유지, 앞선 Windows 시험 작업 취소 |
+| 왼쪽 드래그 | Windows 탐색기 | 방금 이동한 파일만 원래 경로로 복귀 |
+
+D 드라이브에서 E 드라이브로의 실제 셸 선택 데이터 검사를 포함해 셸 확장 테스트 15개와 화면 배치 테스트 2개가 통과했다. 포맷과 전체 대상 Clippy 검사도 통과했다. Windows 11은 시험하지 않았다.
+
+- EXE SHA-256 `F97FCD4D70D99A3525736F6927D53AAA40769D873F643A668811E6279C035428`
+- DLL SHA-256 `CBF091A970CC7D8A2ACC0A30DE455B95EA8F102763B24348EBF689ADC365B5B6`
+- ZIP SHA-256 `D4000CD9ADCDED37DBDFBAAB7F0C4114A258DBB45B2403336CDDE4C51C4610FE`
+
 ## 0.1.1 진행 창 크기 조정
 
 96 DPI에서 그래프를 408×80px로 조정했다. 기본 진행 창의 내용 영역은 448×196px다. [그래프 미리보기](images/progress.png)는 실제 렌더링 코드에 예시 데이터를 넣어 그렸다. 그래프와 레이아웃 테스트 4개, 포맷과 Clippy 검사를 통과했다. 탐색기에서의 복사·이동은 이번 패치에서 다시 시험하지 않았다.

@@ -1,0 +1,341 @@
+{
+  "date_local": "2026-12-19",
+  "probe": "examples/undo_probe.rs",
+  "exe_sha256": "2684583D498A50AAA1B043CFD76175123C0228E7F6335DF94680CD43317B3EE9",
+  "host": {
+    "explorer": "10.0.19041.4522 (WinBuild.160101.0800)",
+    "volume": "D: NTFS",
+    "move_safety": [
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PostMoveItem",
+          "failed",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "items_posted": 1,
+        "items_queued": 1,
+        "items_successful": 0,
+        "operation": "MoveItem",
+        "perform_result": "0x80270027",
+        "performed": true,
+        "post_copy_result": null,
+        "post_move_result": "0x80270027",
+        "undo_invoked": false
+      },
+      {
+        "access_ok": true,
+        "ads_write_access": false,
+        "case": "guarded",
+        "delete_access": false,
+        "file_index": "001900000017AACA",
+        "moved": false,
+        "retained": true,
+        "shell_error": "PerformOperations HRESULT 0x80270027",
+        "status_ok": true,
+        "verified": true,
+        "write_access": false
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PostMoveItem",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "items_posted": 1,
+        "items_queued": 1,
+        "items_successful": 1,
+        "operation": "MoveItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": null,
+        "post_move_result": "0x00270008",
+        "undo_invoked": false
+      },
+      {
+        "access_ok": true,
+        "ads_write_access": false,
+        "case": "share_delete",
+        "delete_access": true,
+        "file_index": "001800000017AACD",
+        "moved": true,
+        "retained": true,
+        "shell_error": null,
+        "status_ok": true,
+        "verified": true,
+        "write_access": false
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PostMoveItem",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "items_posted": 1,
+        "items_queued": 1,
+        "items_successful": 1,
+        "operation": "MoveItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": null,
+        "post_move_result": "0x00270008",
+        "undo_invoked": false
+      },
+      {
+        "access_ok": true,
+        "ads_write_access": true,
+        "case": "unlocked",
+        "delete_access": true,
+        "file_index": "001800000017AAD0",
+        "moved": true,
+        "retained": true,
+        "shell_error": null,
+        "status_ok": true,
+        "verified": true,
+        "write_access": true
+      }
+    ],
+    "batch": [
+      "확인 완료  from 4개 / to 0개, 파일 ID와 내용, ADS 일치",
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PreCopyItem",
+          "PostCopyItem",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "items_posted": 2,
+        "items_queued": 2,
+        "items_successful": 2,
+        "operation": "CopyItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": "0x00000000",
+        "post_move_result": null,
+        "undo_invoked": false
+      },
+      "확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PostMoveItem",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "items_posted": 2,
+        "items_queued": 2,
+        "items_successful": 2,
+        "operation": "MoveItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": null,
+        "post_move_result": "0x00270008",
+        "undo_invoked": false
+      },
+      "확인 완료  from 2개 / to 4개, 파일 ID와 내용, ADS 일치"
+    ]
+  },
+  "windows_sandbox": {
+    "batch_undo_redo": [
+      "03:39:21.202 Guest OS 10.0.19041.0 Explorer 10.0.19041.6159 (WinBuild.160101.0800)",
+      "03:39:21.609 from=4 to=0",
+      "03:39:22.593 확인 완료  from 4개 / to 0개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:39:22.640",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PreCopyItem",
+            "PostCopyItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "CopyItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": "0x00000000",
+          "post_move_result": null,
+          "undo_invoked": false
+        }
+      },
+      "03:39:22.640 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:39:22.671",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PostMoveItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "MoveItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": null,
+          "post_move_result": "0x00270008",
+          "undo_invoked": false
+        }
+      },
+      "03:39:22.671 확인 완료  from 2개 / to 4개, 파일 ID와 내용, ADS 일치",
+      "03:39:23.409 Expected HWND 262582 actual 262582",
+      "03:39:23.409 Guest Explorer key ^z",
+      "03:39:23.702 from=4 to=2",
+      "03:39:24.303 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      "03:39:25.015 Expected HWND 262582 actual 262582",
+      "03:39:25.015 Guest Explorer key ^z",
+      "03:39:25.171 from=4 to=0",
+      "03:39:25.781 확인 완료  from 4개 / to 0개, 파일 ID와 내용, ADS 일치",
+      "03:39:26.484 Expected HWND 262582 actual 262582",
+      "03:39:26.484 Guest Explorer key ^y",
+      "03:39:26.640 from=4 to=2",
+      "03:39:27.249 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      "03:39:27.949 Expected HWND 262582 actual 262582",
+      "03:39:27.951 Guest Explorer key ^y",
+      "03:39:28.109 from=2 to=4",
+      "03:39:28.720 확인 완료  from 2개 / to 4개, 파일 ID와 내용, ADS 일치",
+      "두 작업의 일괄 실행 취소와 다시 실행 후 파일 상태가 모두 일치합니다.",
+      "03:39:28.727 PASS"
+    ],
+    "changed_copy": [
+      "03:40:36.880 Guest OS 10.0.19041.0 Explorer 10.0.19041.6159 (WinBuild.160101.0800)",
+      "03:40:37.239 from=4 to=0",
+      "03:40:38.224 확인 완료  from 4개 / to 0개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:40:38.271",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PreCopyItem",
+            "PostCopyItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "CopyItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": "0x00000000",
+          "post_move_result": null,
+          "undo_invoked": false
+        }
+      },
+      "03:40:38.271 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:40:38.302",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PostMoveItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "MoveItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": null,
+          "post_move_result": "0x00270008",
+          "undo_invoked": false
+        }
+      },
+      "03:40:38.302 확인 완료  from 2개 / to 4개, 파일 ID와 내용, ADS 일치",
+      "03:40:39.033 Expected HWND 262582 actual 262582",
+      "03:40:39.033 Guest Explorer key ^z",
+      "03:40:39.318 from=4 to=2",
+      "03:40:39.927 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      "03:40:39.930 from=4 to=2",
+      "03:40:42.532 Edited A in-place, length 44. Replaced B with unrelated file, length 44.",
+      "03:40:43.259 Expected HWND 262582 actual 262582",
+      "03:40:43.259 Guest Explorer key ^z",
+      "03:40:47.271 After Undo Blink-Copy-A-1797619237151188300.txt present=False",
+      "03:40:47.271 After Undo Blink-Copy-B-1797619237151188300.txt present=False",
+      "03:40:47.271 Backup present True",
+      "03:40:47.491 Observation complete. No confirmation accepted.",
+      "03:40:47.491 DONE"
+    ],
+    "changed_move": [
+      "03:41:22.657 Guest OS 10.0.19041.0 Explorer 10.0.19041.6159 (WinBuild.160101.0800)",
+      "03:41:23.032 from=4 to=0",
+      "03:41:24.020 확인 완료  from 4개 / to 0개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:41:24.063",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PreCopyItem",
+            "PostCopyItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "CopyItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": "0x00000000",
+          "post_move_result": null,
+          "undo_invoked": false
+        }
+      },
+      "03:41:24.063 확인 완료  from 4개 / to 2개, 파일 ID와 내용, ADS 일치",
+      {
+        "time": "03:41:24.095",
+        "shell": {
+          "aborted": false,
+          "callbacks": [
+            "StartOperations",
+            "PostMoveItem",
+            "FinishOperations"
+          ],
+          "flags": "0x20900604",
+          "items_posted": 2,
+          "items_queued": 2,
+          "items_successful": 2,
+          "operation": "MoveItem",
+          "perform_result": "0x00000000",
+          "performed": true,
+          "post_copy_result": null,
+          "post_move_result": "0x00270008",
+          "undo_invoked": false
+        }
+      },
+      "03:41:24.095 확인 완료  from 2개 / to 4개, 파일 ID와 내용, ADS 일치",
+      "03:41:24.095 from=2 to=4",
+      "03:41:26.710 Edited A in-place, length 44. Replaced B with unrelated file, length 44.",
+      "03:41:27.454 Expected HWND 262590 actual 262590",
+      "03:41:27.454 Guest Explorer key ^z",
+      "03:41:31.579 After Undo Blink-Move-A-1797619282947310900.txt to=False from=True",
+      "03:41:31.585 Original path payload Xlink Copy test Move-A 1797619282947310900",
+      "03:41:31.585 After Undo Blink-Move-B-1797619282947310900.txt to=False from=True",
+      "03:41:31.585 Original path payload Different test file occupying the same name.",
+      "03:41:31.585 Backup present True",
+      "03:41:31.778 Observation complete. No confirmation accepted.",
+      "03:41:31.793 DONE"
+    ]
+  }
+}

@@ -263,10 +263,7 @@ pub(super) fn default_copy_status(
             true,
             "연동 파일을 열 수 없습니다. 스위치를 끄면 등록을 해제합니다.",
         ),
-        (Ok(_), true) => (
-            true,
-            "Blink Copy가 복사와 이동(잘라내기 포함)을 처리합니다.",
-        ),
+        (Ok(_), true) => (true, "같은 볼륨 안의 이동은 Windows 탐색기가 처리합니다."),
     };
     ui.enable(DefaultCopy, enabled);
     ui.text(ShellState, note);

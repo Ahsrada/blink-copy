@@ -1,6 +1,6 @@
 # 탐색기 연동 범위
 
-**설정 → 기본 복사를 Blink Copy로 변경**은 기본적으로 꺼져 있다. 켜면 일반 로컬 폴더의 붙여넣기와 왼쪽 드래그에서 복사와 이동을 함께 처리한다. [Windows 10 시험 기록](benchmarks/explorer-default.json)에서 두 가지 복사, 두 가지 이동과 해제 후 기본 복사를 확인했다. Windows 11에서는 아직 확인하지 않았다.
+**설정 → 기본 복사를 Blink Copy로 변경**은 기본적으로 꺼져 있다. 0.1.2부터 연동을 켜면 일반 로컬 폴더에서 붙여넣기와 왼쪽 드래그로 시작한 복사와 볼륨 간 이동을 Blink Copy가 처리한다. 같은 볼륨 안의 이동은 Windows 탐색기에 맡긴다. [버전별 검증 기록](release.md)은 Windows 10 기준이며 Windows 11에서는 아직 확인하지 않았다.
 
 [Windows 10 실기 검증](benchmarks/explorer-live.md)에서 Blink Copy로 복사한 직후 Ctrl+Z를 누르니 앞선 탐색기 이동이 취소됐다. Blink 복사본은 그대로 남았다. 현재 Windows의 기본 실행 취소가 필요하면 탐색기에서 직접 처리하고 다른 복사 앱의 자동 연동을 끈다.
 
@@ -13,6 +13,8 @@
 [등록 코드](../src/default_copy.rs)는 현재 사용자의 COM 클래스와 `Directory` 및 `Drive`의 `DragDropHandlers`에만 등록한다. 기존 등록 정보가 다른 설치에 속하거나 일부만 남아 있으면 중단한다. 레지스트리 트랜잭션을 지원하지 않는 경우에만 [직접 변경과 실패 시 역순 복구](../src/default_copy/direct.rs)를 사용한다. 탐색기가 DLL을 계속 보유할 수 있어 실행 직전에도 등록 경로와 소유자를 확인한다.
 
 [셸 확장](../src/drop_handler.rs)은 탐색기가 전달한 대상과 [파일 목록](../src/drop_handler/data.rs)을 읽는다. 기본 명령이 복사 또는 이동이고 원본의 허용 동작과 일치할 때만 Blink 명령을 제시한다. 이동을 허용하려면 [셸 항목 목록](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/ns-shlobj_core-cida)과 파일 경로 목록의 수, 순서, 경로가 일치해야 한다. 원본과 같은 폴더, 링크 동작, 지원하지 않는 형식 등은 탐색기에 맡긴다. 명령이 실행되면 [익명 메모리 매핑](../src/drop_handler/launch.rs)으로 요청을 EXE에 전달한다. 상주 에이전트와 키보드 훅은 사용하지 않는다.
+
+이동 후보는 대상 폴더와 원본의 부모 폴더를 열어 볼륨 일련번호를 비교한다. 모든 원본의 볼륨이 대상과 다르다고 확인할 때만 이동을 인수한다. 같은 볼륨이 하나라도 섞이거나 판별할 수 없으면 전체 이동을 탐색기에 맡긴다. 이때 Ctrl을 누른 채 끌어 명시적으로 복사를 선택할 수 있지만 잘라낸 항목을 임의로 복사하지 않는다.
 
 이 방법은 시험한 탐색기가 붙여넣기와 드롭에 같은 메뉴 처리 절차를 쓰고 기본 명령 ID 1과 2를 각각 복사와 이동으로 사용하는 동작에 의존한다. Windows의 모든 버전과 대상에 보장된 계약은 아니다.
 
@@ -51,9 +53,9 @@
 | 사용자가 하는 일 | Blink Copy의 처리 범위와 근거 |
 |---|---|
 | 탐색기에서 Ctrl+C 후 `blink-copy.exe copy-here <대상 폴더>` 실행 | 기존 폴더를 대상으로 클립보드의 파일 경로 목록(`CF_HDROP`)을 읽는 명시적 복사다. [셸 클립보드 형식](https://learn.microsoft.com/en-us/windows/win32/shell/clipboard) |
-| Ctrl+C 또는 Ctrl+X 후 탐색기에서 Ctrl+V | 연동을 켜면 각각 복사와 이동을 요청한다. 일반 우클릭 붙여넣기는 이번 시험 범위에서 제외했다. |
+| Ctrl+C 또는 Ctrl+X 후 탐색기에서 Ctrl+V | 연동을 켜면 Blink Copy가 복사와 볼륨 간 이동을 처리한다. 같은 볼륨 안의 이동은 탐색기가 처리한다. |
 | Windows 10 또는 11의 탐색기에서 Blink Copy 명령 선택 | [기존 메뉴](https://learn.microsoft.com/en-us/windows/win32/shell/reg-shell-exts)의 `*`, `Directory`, `Directory\Background`를 사용한다. Windows 11은 [더 많은 옵션 표시](https://blogs.windows.com/windowsdeveloper/2021/07/19/extending-the-context-menu-and-share-dialog-in-windows-11/)를 대상으로 한다. [새 메뉴](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer)에 필요한 `IExplorerCommand`와 앱 ID는 제공하지 않는다. |
-| 왼쪽 버튼으로 탐색기 폴더에 끌어놓기 | 연동을 켜면 탐색기가 선택한 기본 동작을 따른다. 다른 볼륨으로 복사, 같은 볼륨 안에서 이동을 확인했다. |
+| 왼쪽 버튼으로 탐색기 폴더에 끌어놓기 | 탐색기가 정한 동작에 따라 붙여넣기와 같은 규칙을 적용한다. 같은 볼륨에서도 Ctrl을 누르고 끌면 Blink Copy가 복사한다. |
 | 오른쪽 버튼으로 끌어놓기 | [드래그 메뉴 확장](https://learn.microsoft.com/en-us/windows/win32/shell/handlers)에 Blink 명령이 표시될 수 있다. 실제 선택 동작은 미확인이다. |
 | 복사 후 탐색기에서 Ctrl+Z | 지원을 약속하지 않는다. [셸의 실행 취소 기록](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags)은 `IFileOperation` 작업에 관한 기능이다. [CopyFile2](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-copyfile2)로 직접 쓴 파일에 같은 기록이 생긴다고 가정할 수 없다. |
 
@@ -82,6 +84,8 @@ Saetta의 자동 연동을 유지할 때는 Blink의 기본 복사 전환을 끄
 3. 최상위 선택 항목과 대상은 쓰기 전에 검사한다. 하위 항목은 탐색하면서 검사하므로 중간에 지원하지 않는 항목을 만나면 먼저 완료된 파일과 생성한 폴더가 남는다. 오류나 취소 뒤에 탐색기 붙여넣기를 자동으로 호출하지 않는다.
 
 ## Windows 10에서 기본 복사 전환 검증
+
+아래는 0.1.0 개발 당시의 결과다. 0.1.2에서 같은 볼륨 이동의 처리 주체가 바뀌었다.
 
 2026-12-19에 사용자가 Windows 10 Enterprise x64 19045.6456의 탐색기 10.0.19041.4522에서 항목별로 한 번씩 직접 수행했다. D와 E 모두 NTFS다. 시험 전 각 원본의 SHA-256을 저장했다. 시험 EXE가 셸 요청을 읽을 때 파일 번호와 동작만 기록했다. [원본·대상 해시와 호출 기록](benchmarks/explorer-default.json)에 시험 빌드 식별값도 포함했다.
 
