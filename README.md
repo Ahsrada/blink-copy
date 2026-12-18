@@ -56,6 +56,8 @@ Rust 버전과 구성 요소는 [rust-toolchain.toml](rust-toolchain.toml)에 �
 
 기본 빌드는 콘솔에서 종료를 기다리는 CLI와 GUI를 함께 지원합니다. `desktop` 빌드는 콘솔 창이 뜨지 않게 Windows 하위 시스템을 사용합니다. GUI와 명령줄은 같은 엔진을 사용합니다.
 
+배포용 ZIP은 `.\scripts\package.ps1`로 생성합니다. `target\dist` 아래 새 폴더에 실행 파일, 사용 설명서, 의존성 고지, ZIP과 체크섬이 만들어집니다. [평가판 검증 기록](docs/release.md)에서 실제 응답 시간과 지원 한계를 확인할 수 있습니다.
+
 ## Saetta와 Blink Copy 비교
 
 [USB 핸들 닫기와 동시 복사 수 분석](docs/benchmarks/copy-usb.md)과 [드라이브별 측정값 CSV](docs/benchmarks/copy-usb.csv)를 확인할 수 있습니다. 이전 [선행 읽기 해제](docs/benchmarks/copy-no-prefetch.md), [선행 읽기 사용](docs/benchmarks/copy-prefetch.md), [임시 파일 처리 개선](docs/benchmarks/copy-publish.md), [병렬 처리 측정](docs/benchmarks/copy-parallel.md), [순차 처리 기준](docs/benchmarks/copy-10000.md)도 보관합니다.

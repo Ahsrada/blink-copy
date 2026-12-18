@@ -68,7 +68,12 @@ pub(crate) struct Decision {
 }
 
 fn issue(kind: ErrorKind, path: &Path, message: &str) -> Error {
-    Error::new(kind, format!("{message}  {}", path.display()))
+    let path = path.display().to_string();
+    if message.contains(&path) {
+        Error::new(kind, message.to_owned())
+    } else {
+        Error::new(kind, format!("{message}  {path}"))
+    }
 }
 
 fn inspect(path: &Path) -> io::Result<(FileId, Metadata)> {

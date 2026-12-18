@@ -356,21 +356,26 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
     if !s.status.is_finished() {
         top += 59;
     }
-    ui.text(
-        Timing,
-        &format!(
-            "경과 {}     평균 {}/s     검증 {}",
+    let verification = if s.request.operation == crate::transfer::Operation::Move {
+        "다른 드라이브 이동 시 필수"
+    } else if s.request.verify {
+        "켜짐"
+    } else {
+        "꺼짐"
+    };
+    let timing = if s.status.is_finished() {
+        format!(
+            "선택한 원본 {}개     검증 {verification}",
+            s.request.sources.len()
+        )
+    } else {
+        format!(
+            "경과 {}     평균 {}/s     검증 {verification}",
             time(s.elapsed),
-            size(s.average_speed as u64),
-            if s.request.operation == crate::transfer::Operation::Move {
-                "다른 드라이브 이동 시 필수"
-            } else if s.request.verify {
-                "켜짐"
-            } else {
-                "꺼짐"
-            }
-        ),
-    );
+            size(s.average_speed as u64)
+        )
+    };
+    ui.text(Timing, &timing);
     ui.place(Timing, 18, top, 530, 22);
     top + 27
 }
@@ -437,7 +442,9 @@ pub(super) fn job(
     ui.place(Rate, 18, 187, 530, 23);
     let mut top = 220;
     if let Some(error) = &s.error {
-        ui.text(ErrorText, error);
+        // Keep the exact verbatim path in the exported diagnostic record.
+        let detail = error.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "");
+        ui.text(ErrorText, &detail);
         ui.place(ErrorText, 18, top, 530, 61);
         top += 67;
     }

@@ -231,6 +231,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_drop_handle_delivers_multiple_unicode_paths_without_clipboard_access() {
+        use windows_sys::Win32::{
+            Foundation::GlobalFree,
+            System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            UI::Shell::DROPFILES,
+        };
+        let paths = [r"D:\한글 🙂\a.txt", r"E:\folder name"];
+        let mut data = vec![0u8; size_of::<DROPFILES>()];
+        data[..4].copy_from_slice(&(size_of::<DROPFILES>() as u32).to_le_bytes());
+        data[std::mem::offset_of!(DROPFILES, fWide)] = 1;
+        for name in paths {
+            data.extend(name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        data.extend([0, 0]);
+        // SAFETY: this synthetic HDROP owns an HGLOBAL with a complete
+        // DROPFILES header and a double-NUL-terminated UTF-16 file list.
+        let handle = unsafe {
+            let handle = GlobalAlloc(GMEM_MOVEABLE, data.len());
+            assert!(!handle.is_null());
+            let ptr = GlobalLock(handle);
+            if ptr.is_null() {
+                GlobalFree(handle);
+                panic!("GlobalLock failed");
+            }
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.cast(), data.len());
+            GlobalUnlock(handle);
+            handle
+        };
+        // dropped takes ownership and calls DragFinish exactly once.
+        assert_eq!(dropped(handle).unwrap(), paths.map(PathBuf::from));
+    }
+
+    #[test]
     fn paths_round_trip_without_splitting_or_replacing_utf16() {
         let paths = vec![
             PathBuf::from(r"D:\한글 🗂️\a&b"),
