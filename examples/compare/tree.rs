@@ -21,7 +21,7 @@ const SMALL: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    Large,
+    Large(u64),
     Mixed,
     Tree,
 }
@@ -29,7 +29,7 @@ pub enum Kind {
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Large => "large",
+            Self::Large(_) => "large",
             Self::Mixed => "mixed",
             Self::Tree => "tree",
         }
@@ -39,8 +39,8 @@ impl Kind {
     fn layout(self) -> BTreeMap<PathBuf, Option<u64>> {
         let mut entries = BTreeMap::from([(PathBuf::new(), None)]);
         match self {
-            Self::Large => {
-                entries.insert("00000.bin".into(), Some(2048 * MIB));
+            Self::Large(bytes) => {
+                entries.insert("00000.bin".into(), Some(bytes));
             }
             Self::Mixed => {
                 for n in 0..128 {
@@ -369,7 +369,8 @@ mod tests {
     #[test]
     fn dataset_sizes_and_empty_directories_are_reproducible() {
         for (kind, files, dirs, bytes) in [
-            (Kind::Large, 1, 0, 2_147_483_648),
+            (Kind::Large(2048 * MIB), 1, 0, 2_147_483_648),
+            (Kind::Large(750 * MIB), 1, 0, 786_432_000),
             (Kind::Mixed, 145, 0, 144 * MIB + 128 * SMALL),
             (Kind::Tree, 256, 56, MIB),
         ] {

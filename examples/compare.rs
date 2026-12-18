@@ -1,4 +1,4 @@
-//! Run compare.exe [small|large] [--from-round N] after building the release binaries.
+//! Run compare.exe [small|large] [--usb] [--from-round N]. Default drives are D and E.
 mod common;
 #[path = "compare/runner.rs"]
 mod runner;
@@ -40,7 +40,7 @@ const SMALL: Dataset = Dataset {
 const LARGE: Dataset = Dataset {
     name: "large",
     count: 1,
-    file_size: 2 * 1024 * 1024 * 1024,
+    file_size: runner::FIXED_LARGE_BYTES,
 };
 
 impl Dataset {
@@ -212,26 +212,48 @@ fn summary(times: &mut [f64]) -> Option<(f64, f64, f64)> {
     Some((times[times.len() / 2], times[0], times[times.len() - 1]))
 }
 
-fn options(mut args: impl Iterator<Item = String>) -> Result<(Dataset, u8)> {
-    const USAGE: &str = "compare.exe [small|large] [--from-round 1|2|3]";
-    let data = match args.next().as_deref() {
-        None | Some("small") => SMALL,
-        Some("large") => LARGE,
-        _ => return Err(USAGE.into()),
-    };
-    let first = match (args.next().as_deref(), args.next(), args.next()) {
-        (None, None, None) => 1,
-        (Some("--from-round"), Some(n), None) => n.parse::<u8>()?,
-        _ => return Err(USAGE.into()),
-    };
+type Drive = (&'static str, [Engine; 2]);
+const FIXED: &[Drive] = &[
+    (r"D:\test", [Engine::Saetta, Engine::Blink]),
+    (r"E:\test", [Engine::Blink, Engine::Saetta]),
+];
+const USB: &[Drive] = &[(r"F:\test", [Engine::Saetta, Engine::Blink])];
+
+fn options(args: impl Iterator<Item = String>) -> Result<(Dataset, u8, &'static [Drive])> {
+    const USAGE: &str = "compare.exe [small|large] [--usb] [--from-round 1|2|3]";
+    let mut args = args.peekable();
+    let large = args.next_if(|v| v == "large").is_some();
+    if !large {
+        args.next_if(|v| v == "small");
+    }
+    let mut usb = false;
+    let mut start = None;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--usb" if !usb => usb = true,
+            "--from-round" if start.is_none() => {
+                start = Some(args.next().ok_or(USAGE)?.parse::<u8>()?)
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let first = start.unwrap_or(1);
     if !(1..=ROUNDS).contains(&first) {
         return Err(USAGE.into());
     }
-    Ok((data, first))
+    let data = match (large, usb) {
+        (false, _) => SMALL,
+        (true, false) => LARGE,
+        (true, true) => Dataset {
+            file_size: runner::USB_LARGE_BYTES,
+            ..LARGE
+        },
+    };
+    Ok((data, first, if usb { USB } else { FIXED }))
 }
 
 fn main() -> Result<()> {
-    let (data, first) = options(env::args().skip(1))?;
+    let (data, first, drives) = options(env::args().skip(1))?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     check_dir(&target)?;
     let tools = Tools::locate(&target.join("release"))?;
@@ -248,16 +270,11 @@ fn main() -> Result<()> {
         data.file_size,
         csv.display()
     );
-    use Engine::*;
     let mut failed = false;
     let mut timings = BTreeMap::<_, Vec<f64>>::new();
     for round in first..=ROUNDS {
         println!("Round {round}/{ROUNDS}");
-        for (base, order) in [
-            (r"D:\test", [Saetta, Blink]),
-            (r"E:\test", [Blink, Saetta]),
-            (r"F:\test", [Saetta, Blink]),
-        ] {
+        for &(base, order) in drives {
             let base = Path::new(base);
             let root = base.join(format!("blink-copy-{}-{stamp}-r{round}", data.name));
             match measure(&tools, data, base, &root, order, round, &mut log) {
@@ -304,11 +321,20 @@ mod tests {
 
     #[test]
     fn default_rounds_and_resuming() {
-        let (data, first) = options(std::iter::empty()).unwrap();
+        let (data, first, drives) = options(std::iter::empty()).unwrap();
+        assert_eq!(drives, FIXED);
+        assert!(drives.iter().all(|(path, _)| !path.starts_with("F:")));
         assert_eq!((data.count, first, ROUNDS), (10_000, 1, 3));
         let parse = |s: &str| options(s.split_whitespace().map(str::to_owned));
         assert_eq!(parse("small --from-round 2").unwrap().1, 2);
+        let (usb, first, drives) = parse("large --usb --from-round 3").unwrap();
+        assert_eq!((usb.bytes(), first, drives), (786_432_000, 3, USB));
+        assert_eq!(parse("large").unwrap().0.bytes(), 2_147_483_648);
+        assert_eq!(parse("small --usb").unwrap().0.bytes(), SMALL.bytes());
+        assert_eq!(parse("--usb").unwrap().2, USB);
         for bad in [
+            "large --usb --usb",
+            "large --from-round 2 --from-round 3",
             "small --from-round 0",
             "small --from-round 4",
             "large --from-round",

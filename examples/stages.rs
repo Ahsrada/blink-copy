@@ -69,17 +69,23 @@ struct Mode {
 }
 
 fn main() -> Result<()> {
-    let experiment = std::env::args().nth(1);
-    if experiment.as_deref() == Some("usb") {
-        return usb::probe(std::env::args().skip(2));
+    let mut args = std::env::args().skip(1).peekable();
+    if args.next_if(|s| s == "usb").is_some() {
+        return usb::probe(args);
+    }
+    let experiment = args.next_if(|s| s != "--usb");
+    let usb_only = args.next_if(|s| s == "--usb").is_some();
+    const USAGE: &str = "stages.exe [publish|prefetch] [--usb] | workers | usb";
+    if args.next().is_some() || (usb_only && experiment.as_deref() == Some("workers")) {
+        return Err(USAGE.into());
     }
     if experiment.as_deref() == Some("prefetch") {
-        return prefetch_probe();
+        return prefetch_probe(usb_only);
     }
     let publication = match experiment.as_deref() {
         Some("publish" | "workers") => true,
         None => false,
-        _ => return Err("stages.exe [publish|workers|prefetch|usb]".into()),
+        _ => return Err(USAGE.into()),
     };
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     println!(
@@ -94,7 +100,7 @@ fn main() -> Result<()> {
         ),
         (r"F:\test", 384, &[1, 2, 4, 8][..]),
     ] {
-        if workers && drive != r"E:\test" {
+        if drive.starts_with("F:") != usb_only {
             continue;
         }
         let base = Path::new(drive);
@@ -238,11 +244,14 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn prefetch_probe() -> Result<()> {
+fn prefetch_probe(usb_only: bool) -> Result<()> {
     use common::{SOURCE, verify_output};
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     println!("base,files,position,prefetch,wall_ms,files_sec,blake3");
     for (base, count) in [(r"D:\test", 1024), (r"E:\test", 2048), (r"F:\test", 384)] {
+        if base.starts_with("F:") != usb_only {
+            continue;
+        }
         let base = Path::new(base);
         check_dir(base)?;
         let root = base.join(format!("blink-prefetch-{stamp}"));

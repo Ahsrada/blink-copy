@@ -1,4 +1,4 @@
-//! Shared completion rules for the flat and cross-volume benchmarks.
+//! Shared file sizes and completion rules for flat and cross-volume benchmarks.
 use crate::common::{Result, SOURCE};
 use std::{
     env,
@@ -9,6 +9,9 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
+
+pub(crate) const FIXED_LARGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const USB_LARGE_BYTES: u64 = 750 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Engine {

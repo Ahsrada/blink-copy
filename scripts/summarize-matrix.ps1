@@ -6,8 +6,13 @@
                'target\matrix-fixed-1797598088972493600.csv',
                'target\matrix-fixed-1797598260647203100.csv')
     .\scripts\summarize-matrix.ps1 -CsvPath $files -OutDir target\fixed-report -Partial
+.EXAMPLE
+    .\scripts\summarize-matrix.ps1 -CsvPath $standardCsv -OutDir target\standard-report -FixedOnly
 .DESCRIPTION
-    Omit -Partial for the final 126-row report. Include each rerun only once.
+    Omit -Partial for a complete report. The full matrix has 126 runs.
+    -FixedOnly reports the 72 D/E runs, including those from older mixed logs.
+    All supplied USB large runs must use the same size (750 MiB or legacy 2 GiB).
+    Include each rerun only once.
     Supply a PowerShell string array, including when calling via -Command.
     Resource logs are optional siblings of their corresponding input files.
 #>
@@ -15,7 +20,8 @@
 param(
     [Parameter(Mandatory)][Alias('Csv', 'InputCsv')][string[]]$CsvPath,
     [Parameter(Mandatory)][Alias('OutputDirectory', 'OutputDir')][string]$OutDir,
-    [switch]$Partial
+    [switch]$Partial,
+    [switch]$FixedOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -27,11 +33,15 @@ if (Test-Path -LiteralPath $output) { throw "Output directory must be new: $outp
 # Keep this order in sync with Case::order in examples/matrix.rs. The first
 # three drives also match the alternating order in examples/compare.rs.
 $routes = @('DD','EE','FF','DE','ED','EF','FE')
+$planRoutes = @($routes | Where-Object { !$FixedOnly -or !$_.Contains('F') })
 $layouts = [ordered]@{
     large = @(1, 0, 2147483648L)
     mixed = @(145, 0, 151519232)
     tree  = @(256, 56, 1048576)
 }
+$expectedSeries = $layouts.Count * $planRoutes.Count
+$usbLargeBytes = $null
+$usbReducedBytes = [string](750 * 1MB)
 $phases = @('prepare_ms','source_flush_ms','copy_ms','target_flush_ms','copy_flush_ms','target_verify_ms','source_verify_ms')
 $shared = @('prepare_ms','source_flush_ms','source_verify_ms')
 $counters = @('cpu_100ns','peak_ws_kib','private_bytes','handles','read_bytes','write_bytes','read_ops','write_ops','threads')
@@ -116,6 +126,8 @@ function Add-Samples($Log, $Samples, $Lookup) {
             $Log.unmatched++
             continue
         }
+        # A known run outside the selected plan is not an unmatched sample.
+        if ($null -eq $Lookup[$key]) { continue }
         if ($sample.pid -notmatch '^[1-9][0-9]*$' -or
             $sample.kst -notmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d$') {
             $Log.invalid++
@@ -149,7 +161,7 @@ $records = @{}
 $logs = [ordered]@{}
 foreach ($path in $CsvPath) {
     $file = Get-Item -LiteralPath $path
-    if ($file.Name -cnotmatch '^(compare-large|matrix-(?:fixed|usb|all|DD|EE|FF|DE|ED|EF|FE))-([0-9]{16,22})\.csv$') {
+    if ($file.Name -cnotmatch '^(compare-large|matrix-(?:standard|fixed|usb|all|DD|EE|FF|DE|ED|EF|FE))-([0-9]{16,22})\.csv$') {
         throw "Expected a stamped compare-large or matrix CSV: $path"
     }
     $runner = $Matches[1]
@@ -163,7 +175,7 @@ foreach ($path in $CsvPath) {
     $log = [pscustomobject][ordered]@{
         csv = $file.Name
         stamp = $stamp
-        rows = $rows.Count
+        rows = 0
         resource_csv = if ($hasLog) { "resources-$stamp.csv" } else { '' }
         matched = 0
         unmatched = 0
@@ -190,20 +202,34 @@ foreach ($path in $CsvPath) {
             $row.round -cnotmatch '^[123]$' -or $row.position -cnotmatch '^[12]$') {
             throw "Invalid route, dataset, round or position at $where"
         }
+        if ($runner -eq 'matrix-standard' -and $route.Contains('F')) {
+            throw "Unexpected USB route $route in a standard run at $where"
+        }
         $round = [int]$row.round
         $position = [int]$row.position
         $engine = Get-Engine $route $round $position
         $case = "$mode/$route/$round"
         $key = "$case/$engine"
-        if ($records.ContainsKey($key)) { throw "Duplicate run $key at $where" }
         if ($row.engine -cne $engine -or $position -ne (1 + $i % 2)) {
             throw "Wrong execution order at $where, expected position $(1 + $i % 2) and $engine for $case"
         }
         if ($row.blake3 -cne 'ok') { throw "BLAKE3 check failed at $where" }
         $layout = $layouts[$mode]
-        if ($row.files -ne [string]$layout[0] -or $dirs -ne [string]$layout[1] -or $row.bytes -ne [string]$layout[2]) {
+        $bytes = [string]$layout[2]
+        if ($mode -eq 'large' -and $route.Contains('F')) {
+            if ($row.bytes -notin @($bytes, $usbReducedBytes)) {
+                throw "Unexpected USB large byte count at $where"
+            }
+            if ($null -ne $usbLargeBytes -and $row.bytes -ne $usbLargeBytes) {
+                throw "Mixed USB large sizes ($usbLargeBytes and $($row.bytes) bytes) at $where"
+            }
+            $usbLargeBytes = $row.bytes
+            $bytes = $usbLargeBytes
+        }
+        if ($row.files -ne [string]$layout[0] -or $dirs -ne [string]$layout[1] -or $row.bytes -ne $bytes) {
             throw "Unexpected file, directory or byte count for $mode at $where"
         }
+        if ($records.ContainsKey($key)) { throw "Duplicate run $key at $where" }
         $run = [ordered]@{
             csv = $file.Name; stamp = $stamp; mode = $mode; route = $route
             round = $round; position = $position; engine = $engine
@@ -235,9 +261,11 @@ foreach ($path in $CsvPath) {
         }
         $previous = [pscustomobject]$run
         $records[$key] = $previous
+        $selected = $route -in $planRoutes
+        if ($selected) { $log.rows++ }
         $tag = if ($compare) { "blink-copy-large-$stamp-r$round" } else { "blink-matrix-$stamp-$mode-$route-r$round" }
         foreach ($drive in $route.ToCharArray()) {
-            $lookup["$($drive):\test\$tag|$engine"] = $previous
+            $lookup["$($drive):\test\$tag|$engine"] = if ($selected) { $previous } else { $null }
         }
     }
     if ($hasLog) { Add-Samples $log @(Read-Snapshot $resourcePath $resourceHeader) $lookup }
@@ -255,11 +283,11 @@ $missing = [Collections.Generic.List[string]]::new()
 $sampled = 0
 $ambiguous = 0
 
-# Validate against the full plan rather than inferring the plan from the CSV.
+# Validate against the selected plan rather than inferring the plan from the CSV.
 # Only summarize datasets with all three paired rounds. Missing runs remain
 # visible in coverage.csv even if an entire route was never started.
 foreach ($mode in $layouts.Keys) {
-    foreach ($route in $routes) {
+    foreach ($route in $planRoutes) {
         $pair = @{ Blink = @(); Saetta = @() }
         $label = "$mode | $($route[0])→$($route[1])"
         $absent = @()
@@ -348,7 +376,7 @@ foreach ($mode in $layouts.Keys) {
 
 $gaps = $coverage.Count - $runs.Count
 if ($gaps -and !$Partial) {
-    throw "Incomplete matrix: $($runs.Count)/126 records, $gaps missing. Use -Partial for coverage.csv and complete three-round series."
+    throw "Incomplete matrix: $($runs.Count)/$($coverage.Count) records, $gaps missing. Use -Partial for coverage.csv and complete three-round series."
 }
 foreach ($run in $runs) {
     foreach ($phase in $phases) { $run.$phase = Format-Number $run.$phase }
@@ -359,12 +387,25 @@ $status = if ($gaps) { '부분 집계' } else { '전체 집계' }
 $markdown = @(
     "# Blink Copy와 Saetta 파일 복사 비교 · $status"
     ''
-    "계획한 실행 126건 중 $($runs.Count)건을 확인했습니다. 3회씩 두 프로그램을 모두 측정한 조건은 $($overview.Count)/21개입니다."
-    'D는 HDD, E는 SSD, F는 USB 드라이브입니다. 화살표는 원본에서 대상으로의 복사 방향입니다.'
+    "계획한 실행 $($coverage.Count)건 중 $($runs.Count)건을 확인했습니다. 3회씩 두 프로그램을 모두 측정한 조건은 $($overview.Count)/$($expectedSeries)개입니다."
+    if ($FixedOnly) {
+        'D(HDD)와 E(SSD) 사이 및 각 드라이브 내부의 네 방향만 집계했습니다. 화살표는 원본에서 대상으로의 복사 방향입니다.'
+        if ($records.Count -gt $runs.Count) {
+            "입력에서 USB가 포함된 실행 $($records.Count - $runs.Count)건과 해당 자원 표본을 제외했습니다."
+        }
+    } else {
+        'D는 HDD, E는 SSD, F는 USB 드라이브입니다. 화살표는 원본에서 대상으로의 복사 방향입니다.'
+    }
     ''
     '| 유형 | 구성 | 파일 수 | 하위 폴더 수 | 데이터 |'
     '|---|---|---:|---:|---:|'
-    '| large | 단일 대용량 파일 | 1 | 0 | 2 GiB |'
+    if ($FixedOnly -or $usbLargeBytes -eq [string]$layouts.large[2]) {
+        '| large | 단일 대용량 파일 | 1 | 0 | 2 GiB |'
+    } else {
+        '| large | 단일 대용량 파일 · D와 E만 사용 | 1 | 0 | 2 GiB |'
+        $usbSize = if ($usbLargeBytes -eq $usbReducedBytes) { '750 MiB' } else { '미측정' }
+        "| large | 단일 대용량 파일 · F 포함(F→F, E→F, F→E) | 1 | 0 | $usbSize |"
+    }
     '| mixed | 4 KiB 128개, 1 MiB 16개, 128 MiB 1개 | 145 | 0 | 144.5 MiB |'
     '| tree | 여러 단계의 폴더와 빈 폴더 20개 | 256 | 56 | 1 MiB |'
     ''
@@ -446,4 +487,4 @@ Write-Table 'runs.csv' $runs $runHeader
 Write-Table 'timings.csv' $timings 'mode,route,phase,rounds,shared,blink_median_ms,blink_min_ms,blink_max_ms,saetta_median_ms,saetta_min_ms,saetta_max_ms,blink_over_saetta'
 Write-Table 'resources.csv' $resources $usageHeader
 [IO.File]::WriteAllLines((Join-Path $output 'report.md'), [string[]]$markdown, $utf8)
-Write-Output "$($runs.Count)/126 runs, $gaps missing, $($overview.Count)/21 complete series, $sampled sampled runs. $output"
+Write-Output "$($runs.Count)/$($coverage.Count) runs, $gaps missing, $($overview.Count)/$expectedSeries complete series, $sampled sampled runs. $output"

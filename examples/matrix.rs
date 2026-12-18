@@ -23,7 +23,11 @@ use tree::Kind;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 const ROUTES: [&str; 7] = ["DD", "EE", "FF", "DE", "ED", "EF", "FE"];
-const KINDS: [Kind; 3] = [Kind::Tree, Kind::Mixed, Kind::Large];
+const KINDS: [Kind; 3] = [
+    Kind::Tree,
+    Kind::Mixed,
+    Kind::Large(runner::FIXED_LARGE_BYTES),
+];
 const HEADER: &str = "round,route,mode,position,engine,files,dirs,bytes,prepare_ms,source_flush_ms,copy_ms,target_flush_ms,target_verify_ms,source_verify_ms,mib_per_second,mib_per_second_with_flush,saetta_internal_s,blake3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +59,19 @@ fn cases(group: &str, filter: Option<&str>, round: Option<u8>) -> Result<Vec<Cas
     for r in 1..=3 {
         for kind in KINDS {
             for route in ROUTES {
+                let usb = route.contains('F');
+                let kind = match kind {
+                    Kind::Large(_) if usb => Kind::Large(runner::USB_LARGE_BYTES),
+                    other => other,
+                };
                 let in_group = match group {
                     "all" => true,
+                    "standard" => !usb,
                     // compare.exe large already handles the three same-volume cases.
                     "fixed" | "usb" => {
-                        (route.contains('F') == (group == "usb"))
-                            && (kind != Kind::Large || route.as_bytes()[0] != route.as_bytes()[1])
+                        (usb == (group == "usb"))
+                            && (!matches!(kind, Kind::Large(_))
+                                || route.as_bytes()[0] != route.as_bytes()[1])
                     }
                     single => single == route,
                 };
@@ -205,7 +216,7 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1).peekable();
     let baseline = args.next_if(|x| x == "--baseline").is_some();
     let group = args.next().ok_or(
-        "matrix.exe [--baseline] all|fixed|usb|DD|EE|FF|DE|ED|EF|FE [all|large|mixed|tree [1|2|3]]",
+        "matrix.exe [--baseline] standard|fixed|usb|all|DD|EE|FF|DE|ED|EF|FE [all|large|mixed|tree [1|2|3]]",
     )?;
     let filter = args.next();
     let round = args.next().map(|x| x.parse()).transpose()?;
@@ -249,6 +260,9 @@ mod tests {
     use super::*;
     #[test]
     fn matrix_coverage_and_order() {
+        let standard = cases("standard", None, None).unwrap();
+        assert_eq!(standard.len(), 36);
+        assert!(standard.iter().all(|c| !c.route.contains('F')));
         let all = cases("all", None, None).unwrap();
         let mut parts = cases("fixed", None, None).unwrap();
         assert_eq!(parts.len(), 30);
@@ -259,6 +273,16 @@ mod tests {
         }
         assert_eq!(all.len(), 63);
         for case in all {
+            if matches!(case.kind, Kind::Large(_)) {
+                assert_eq!(
+                    case.kind.bytes(),
+                    if case.route.contains('F') {
+                        786_432_000
+                    } else {
+                        2_147_483_648
+                    }
+                );
+            }
             assert_eq!(parts.iter().filter(|c| **c == case).count(), 1);
             assert_ne!(
                 case.order(),
