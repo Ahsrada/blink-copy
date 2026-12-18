@@ -19,7 +19,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        DuplicateHandle, ERROR_REQUEST_ABORTED, RtlNtStatusToDosError, STATUS_PENDING,
+        DuplicateHandle, ERROR_REQUEST_ABORTED, FILETIME, RtlNtStatusToDosError, STATUS_PENDING,
         WAIT_OBJECT_0,
     },
     Storage::FileSystem::{
@@ -29,9 +29,9 @@ use windows_sys::Win32::{
         CopyFile2, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
         FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
         FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FileDispositionInfo,
-        FileDispositionInfoEx, FileRenameInfo, GetFileInformationByHandle, SYNCHRONIZE,
-        SetFileInformationByHandle,
+        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_WRITE_ATTRIBUTES,
+        FileDispositionInfo, FileDispositionInfoEx, FileRenameInfo, GetFileInformationByHandle,
+        GetFileTime, SYNCHRONIZE, SetFileInformationByHandle, SetFileTime,
     },
     System::{
         IO::IO_STATUS_BLOCK,
@@ -81,24 +81,62 @@ struct Context<'a> {
 struct Created {
     id: FileId,
     retained: Option<File>,
+    // Keep the staging identity even if reading the source times failed.
+    times: io::Result<SourceTimes>,
+}
+
+#[derive(Default)]
+struct SourceTimes {
+    created: FILETIME,
+    modified: FILETIME,
+}
+
+const CLEANUP_ACCESS: u32 = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+const STAGE_ACCESS: u32 = CLEANUP_ACCESS | FILE_WRITE_ATTRIBUTES;
+
+impl SourceTimes {
+    fn read(source: RawHandle) -> io::Result<Self> {
+        let mut times = Self::default();
+        // CopyFile2 owns the source handle for the duration of this callback.
+        if unsafe {
+            GetFileTime(
+                source,
+                &mut times.created,
+                std::ptr::null_mut(),
+                &mut times.modified,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(times)
+    }
+
+    fn apply(self, file: &File) -> io::Result<()> {
+        // All streams are complete. The verified staging handle has
+        // FILE_WRITE_ATTRIBUTES, so no path lookup or read-only toggle is needed.
+        if unsafe {
+            SetFileTime(
+                file.as_raw_handle(),
+                &self.created,
+                std::ptr::null(),
+                &self.modified,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 fn duplicate_staged(handle: RawHandle) -> Option<File> {
     let mut duplicate = std::ptr::null_mut();
     // CopyFile2 owns the borrowed stream handle. Keep our own reference with
-    // only the rights needed for verification, rename, waiting and cleanup.
+    // only the rights needed for metadata, rename, waiting and cleanup.
     unsafe {
         let process = GetCurrentProcess();
-        if DuplicateHandle(
-            process,
-            handle,
-            process,
-            &mut duplicate,
-            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-            0,
-            0,
-        ) == 0
-        {
+        if DuplicateHandle(process, handle, process, &mut duplicate, STAGE_ACCESS, 0, 0) == 0 {
             return None;
         }
         Some(File::from_raw_handle(duplicate))
@@ -123,21 +161,20 @@ unsafe extern "system" fn progress(
     let message = unsafe { &*message };
     if message.Type == COPYFILE2_CALLBACK_STREAM_STARTED {
         // Remember the actual object opened by CopyFile2, not just its pathname.
+        let source = unsafe { message.Info.StreamStarted.hSourceFile };
         let handle = unsafe { message.Info.StreamStarted.hDestinationFile };
-        if context
-            .created
-            .get_or_init(|| {
-                Ok(Created {
-                    id: id_for_handle(handle)?,
-                    retained: if context.retain {
-                        duplicate_staged(handle)
-                    } else {
-                        None
-                    },
-                })
+        let result = context.created.get_or_init(|| {
+            Ok(Created {
+                id: id_for_handle(handle)?,
+                times: SourceTimes::read(source),
+                retained: if context.retain {
+                    duplicate_staged(handle)
+                } else {
+                    None
+                },
             })
-            .is_err()
-        {
+        });
+        if !matches!(result, Ok(created) if created.times.is_ok()) {
             return COPYFILE2_PROGRESS_CANCEL;
         }
     } else if message.Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
@@ -172,39 +209,68 @@ fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Re
     let (from, to) = (wide(source), wide(target));
     // Both NUL-terminated buffers, the parameters and state outlive the call.
     let hr = unsafe { CopyFile2(from.as_ptr(), to.as_ptr(), &params) };
+    #[cfg(test)]
+    let hr = fault_tests::after_copy(hr, target, &context);
     // Retire only this file's progress, including on cancellation and errors.
     state
         .current_bytes
         .fetch_sub(context.transferred.into_inner(), Relaxed);
     let created = context.created.into_inner().transpose()?;
     if hr < 0 {
-        let error = copy_error(hr, state);
         // Windows normally removes cancelled copies itself. Clean up remaining
         // fragments only if the callback proved ownership of this exact file.
-        if let Some(Created { id, retained }) = created {
+        if let Some(Created {
+            id,
+            retained,
+            times,
+        }) = created
+        {
             drop(retained);
-            match reopen_staged(target, id).and_then(|file| discard(&file)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!("{error} 임시 파일 정리 실패  {}  {e}", target.display()),
-                    ));
-                }
-            }
+            let error = times.err().unwrap_or_else(|| copy_error(hr, state));
+            return Err(clean_failed_stage(target, &id, error));
         }
-        return Err(error);
+        return Err(copy_error(hr, state));
     }
     created.ok_or_else(|| io::Error::other("임시 파일의 식별자를 확인할 수 없습니다."))
 }
 
 fn take_staged(target: &Path, created: Created) -> io::Result<File> {
-    if let Some(file) = created.retained {
-        return Ok(file);
+    let file = match created.retained {
+        Some(file) => file,
+        None => reopen_staged(target, &created.id, STAGE_ACCESS).map_err(|e| {
+            if e.kind() == io::ErrorKind::PermissionDenied {
+                // An ACL can allow deletion but deny FILE_WRITE_ATTRIBUTES.
+                clean_failed_stage(target, &created.id, e)
+            } else {
+                io::Error::new(e.kind(), format!("{}  {e}", target.display()))
+            }
+        })?,
+    };
+    if let Err(error) = created.times.and_then(|times| times.apply(&file)) {
+        if let Err(cleanup) = discard(&file) {
+            return Err(cleanup_error(target, error, cleanup));
+        }
+        return Err(error);
     }
-    reopen_staged(target, created.id)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}  {e}", target.display())))
+    Ok(file)
+}
+
+fn clean_failed_stage(target: &Path, id: &FileId, error: io::Error) -> io::Error {
+    match reopen_staged(target, id, CLEANUP_ACCESS).and_then(|file| discard(&file)) {
+        Ok(()) => error,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => error,
+        Err(e) => cleanup_error(target, error, e),
+    }
+}
+
+fn cleanup_error(target: &Path, error: io::Error, cleanup: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "{error} 임시 파일 정리 실패  {}  {cleanup}",
+            target.display()
+        ),
+    )
 }
 
 fn copy_error(hr: i32, state: &Progress) -> io::Error {
@@ -220,13 +286,13 @@ fn copy_error(hr: i32, state: &Progress) -> io::Error {
     }
 }
 
-fn reopen_staged(target: &Path, created: FileId) -> io::Result<File> {
+fn reopen_staged(target: &Path, created: &FileId, access: u32) -> io::Result<File> {
     let file = OpenOptions::new()
-        .access_mode(DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .access_mode(access)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(target)?;
-    if id_for_handle(file.as_raw_handle())? != created {
+    if id_for_handle(file.as_raw_handle())? != *created {
         return Err(io::Error::other(
             "임시 파일의 식별자가 바뀌었거나 확인할 수 없습니다.",
         ));
@@ -365,6 +431,9 @@ pub fn discard(temp: &File) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod fault_tests;
+
+#[cfg(test)]
 mod retained_tests;
 
 #[cfg(test)]
@@ -386,7 +455,7 @@ mod tests {
         let id = file_id(&temp).unwrap();
         fs::rename(&temp, &moved).unwrap();
         fs::write(&temp, b"someone else").unwrap();
-        assert!(reopen_staged(&temp, id).is_err());
+        assert!(reopen_staged(&temp, &id, CLEANUP_ACCESS).is_err());
         assert_eq!(fs::read(&temp).unwrap(), b"someone else");
         assert_eq!(fs::read(&moved).unwrap(), b"ours");
         fs::remove_dir_all(dir).unwrap();

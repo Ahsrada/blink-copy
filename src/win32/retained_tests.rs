@@ -1,7 +1,8 @@
 use super::*;
 use std::{
-    fs,
+    fs::{self, FileTimes},
     hash::{BuildHasher, RandomState},
+    os::windows::fs::FileTimesExt,
     path::PathBuf,
     time::{Duration, UNIX_EPOCH},
 };
@@ -58,8 +59,11 @@ fn fallback_rechecks_identity_and_preserves_a_replacement() -> io::Result<()> {
     let moved = root.0.join("moved");
     fs::rename(&temp, &moved)?;
     fs::write(&temp, b"someone else")?;
+    let replacement = temp.metadata()?;
     assert!(take_staged(&temp, created).is_err());
     assert_eq!(fs::read(&temp)?, b"someone else");
+    assert_eq!(temp.metadata()?.created()?, replacement.created()?);
+    assert_eq!(temp.metadata()?.modified()?, replacement.modified()?);
     assert_eq!(fs::read(&moved)?, b"original");
     assert!(!target.try_exists()?);
     Ok(())
@@ -88,22 +92,27 @@ fn late_conflict_discards_only_the_owned_stage() -> io::Result<()> {
 }
 
 #[test]
-fn publication_preserves_ntfs_streams_readonly_and_modified_time() -> io::Result<()> {
-    for contents in [b"".as_slice(), b"primary"] {
+fn publication_preserves_ntfs_streams_readonly_and_file_times() -> io::Result<()> {
+    for (contents, retain) in [
+        (b"".as_slice(), true),
+        (b"primary", true),
+        (b"primary", false),
+    ] {
         let root = TempDir::new()?;
         let [source, temp, target] = root.paths();
         fs::write(&source, contents)?;
         fs::write(root.0.join("input.bin:details"), b"metadata")?;
-        let modified = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        let created = UNIX_EPOCH + Duration::new(1_600_000_000, 111_222_300);
+        let modified = created + Duration::new(12_345, 123_456_700);
         File::options()
             .write(true)
             .open(&source)?
-            .set_modified(modified)?;
+            .set_times(FileTimes::new().set_created(created).set_modified(modified))?;
         let mut permissions = source.metadata()?.permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&source, permissions)?;
 
-        let staged = copy_new(&source, &temp, &Progress::default(), true)?;
+        let staged = copy_new(&source, &temp, &Progress::default(), retain)?;
         publish_new(&staged, &target).unwrap();
         drop(staged);
         assert!(!temp.try_exists()?);
@@ -111,10 +120,36 @@ fn publication_preserves_ntfs_streams_readonly_and_modified_time() -> io::Result
             assert_eq!(fs::read(path)?, contents);
             let metadata = path.metadata()?;
             assert!(metadata.permissions().readonly());
+            assert_eq!(metadata.created()?, created);
             assert_eq!(metadata.modified()?, modified);
         }
         assert_eq!(fs::read(root.0.join("input.bin:details"))?, b"metadata");
         assert_eq!(fs::read(root.0.join("output.bin:details"))?, b"metadata");
     }
+    Ok(())
+}
+
+#[test]
+fn denied_timestamp_write_discards_only_the_verified_readonly_stage() -> io::Result<()> {
+    let root = TempDir::new()?;
+    let [source, temp, target] = root.paths();
+    fs::write(&source, b"original")?;
+    let mut permissions = source.metadata()?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&source, permissions)?;
+    let metadata = source.metadata()?;
+
+    let mut created = stage(&source, &temp, &Progress::default(), false)?;
+    // Exercise a real SetFileTime denial without changing any ACL.
+    created.retained = Some(reopen_staged(&temp, &created.id, CLEANUP_ACCESS)?);
+    fs::write(&target, b"winner")?;
+    let err = take_staged(&temp, created).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+    assert!(!temp.try_exists()?);
+    assert_eq!(fs::read(target)?, b"winner");
+    assert_eq!(fs::read(&source)?, b"original");
+    assert!(source.metadata()?.permissions().readonly());
+    assert_eq!(source.metadata()?.created()?, metadata.created()?);
+    assert_eq!(source.metadata()?.modified()?, metadata.modified()?);
     Ok(())
 }
