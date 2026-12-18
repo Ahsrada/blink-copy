@@ -218,6 +218,15 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Starting a move requires releasing the preflight handles. This consumes
+    /// all authority to remove the source through the benchmark cleaner.
+    #[allow(dead_code)]
+    pub fn release_source_for_move(&self) -> Result<()> {
+        self.verify(&self.source.root)?;
+        self.verified.take();
+        Ok(())
+    }
+
     pub fn flush_ms(&self, dir: &Path) -> Result<f64> {
         let start = Instant::now();
         let _parents = pin_parents(dir)?;
