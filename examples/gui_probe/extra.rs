@@ -1,12 +1,14 @@
 //! Optional functional checks, kept out of the timed "all" comparisons.
 use super::*;
 
+const NEW_JOB: i32 = 101;
 const SETTINGS: i32 = 103;
 const SOURCES: i32 = 105;
 const DEST: i32 = 111;
 const OP: i32 = 113;
 const START: i32 = 115;
 const JOBS: i32 = 116;
+const SUMMARY: i32 = 117;
 const COUNT: i32 = 119;
 const SOURCE_PATH: i32 = 121;
 const TARGET_PATH: i32 = 122;
@@ -80,6 +82,93 @@ impl Driver {
             let path = data.capture.as_deref().ok_or("화면 기록 경로 누락")?;
             super::super::capture::save(self.pid, main, path)?;
             self.captured = true;
+        }
+        Ok(())
+    }
+
+    fn selected_job(&self, main: HWND, index: usize) -> Result<HWND> {
+        let selector = self.item(main, JOBS, "ComboBox")?;
+        if self.send(selector, CB_GETCOUNT, 0, 0)? != 2
+            || self.send(selector, CB_GETCURSEL, 0, 0)? != index
+        {
+            return Err(
+                format!("작업 두 개 중 {}번 작업이 선택되지 않았습니다.", index + 1).into(),
+            );
+        }
+        Ok(selector)
+    }
+
+    fn queue(&mut self, main: HWND, state: &str, data: &Fixture, stats: &mut Sample) -> Result<()> {
+        use Phase::*;
+        let settled = self.since.elapsed() >= Duration::from_millis(200);
+        match (self.phase, state) {
+            (Start, "복사 중")
+                if stats.first_output_ms.is_some()
+                    && self.click(main, PAUSE, Some("일시정지"))? =>
+            {
+                self.transition(Pausing)
+            }
+            (Pausing, "일시정지") => self.transition(Paused(Instant::now())),
+            (Paused(_), "일시정지") if settled => {
+                stats.paused_files = Some(data.completed()?.files.len());
+                if self.click(main, NEW_JOB, Some("새 작업"))? {
+                    self.transition(Form);
+                }
+            }
+            (Copying, "대기 중") if settled => {
+                self.selected_job(main, 1)?;
+                let summary = self.item(main, SUMMARY, "Static")?;
+                if self.text(summary).as_deref() != Some("대기 중") {
+                    return Err("두 번째 작업에 대기 중 표시가 없습니다.".into());
+                }
+                data.check_queue_target()?;
+                if self.click(main, CANCEL, Some("작업 취소"))? {
+                    self.transition(Confirming);
+                }
+            }
+            // Answer only a cancellation prompt that identifies the queued
+            // second copy. Never confirm a general cancellation of both jobs.
+            (Confirming, "대기 중")
+                if self.dialog(main, "2    복사    대기 중    00000.bin", IDYES)? =>
+            {
+                self.transition(Cancelling(Instant::now()))
+            }
+            (Cancelling(t), "취소됨") => {
+                stats.cancel_to_stopped_ms = Some(ms(t.elapsed()));
+                data.check_queue_target()?;
+                let jobs = self.selected_job(main, 1)?;
+                if self.send(jobs, CB_SETCURSEL, 0, 0)? != 0 {
+                    return Err("첫 작업으로 돌아갈 수 없습니다.".into());
+                }
+                self.send(
+                    main,
+                    WM_COMMAND,
+                    ((CBN_SELCHANGE as usize) << 16) | JOBS as usize,
+                    jobs as isize,
+                )?;
+                self.transition(SelectingFirst);
+            }
+            (SelectingFirst, "일시정지") if settled => {
+                self.selected_job(main, 0)?;
+                if Some(data.completed()?.files.len()) != stats.paused_files {
+                    return Err("두 번째 작업 대기·취소 중 첫 작업이 진행됐습니다.".into());
+                }
+                if self.click(main, PAUSE, Some("재개"))? {
+                    self.transition(Resuming);
+                }
+            }
+            (Resuming, "완료") => {
+                self.selected_job(main, 0)?;
+                let n = data.completed()?.files.len();
+                if Some(n) <= stats.paused_files {
+                    return Err("재개 후 첫 작업의 진행을 확인하지 못했습니다.".into());
+                }
+                stats.resumed_files = Some(n);
+                if self.click(main, CLOSE, Some("닫기"))? {
+                    self.transition(Closing);
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -158,7 +247,8 @@ impl Driver {
                     self.transition(Form);
                 }
             }
-            (Case::Batch, Form, "새 작업") | (Case::Duplicate, Start, "새 작업") if settled =>
+            (Case::Batch | Case::Queue, Form, "새 작업") | (Case::Duplicate, Start, "새 작업")
+                if settled =>
             {
                 self.edit(main, SOURCES, &data.batch_input()?)?;
                 self.edit(
@@ -173,6 +263,7 @@ impl Driver {
                 }
                 self.transition(Copying);
             }
+            (Case::Queue, _, _) => self.queue(main, state, data, stats)?,
             (Case::Duplicate, Copying, "중복 항목 확인") => {
                 self.transition(CheckingDuplicate)
             }

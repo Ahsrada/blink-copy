@@ -149,6 +149,9 @@ impl Sample {
         if case == Case::Duplicate {
             report["overwrite_disabled"] = json!(self.overwrite_disabled);
         }
+        if case == Case::Queue && verify.is_ok() {
+            report["queued_target_absent"] = json!(true);
+        }
         report
     }
 }

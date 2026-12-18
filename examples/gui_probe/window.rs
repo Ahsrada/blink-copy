@@ -39,6 +39,7 @@ enum Phase {
     Form,
     Copying,
     CheckingDuplicate,
+    SelectingFirst,
     Expanded,
     Retrying,
     Keeping,
@@ -237,9 +238,9 @@ impl Driver {
         stats: &mut Sample,
     ) -> Result<()> {
         use Phase::*;
-        if (!matches!(self.phase, Start) || !data.case.large())
-            && self.since.elapsed() > Duration::from_secs(10)
-        {
+        let copying = (data.case.large() && matches!(self.phase, Start))
+            || (data.case == Case::Queue && matches!(self.phase, Resuming));
+        if !copying && self.since.elapsed() > Duration::from_secs(10) {
             if matches!(self.phase, Saving | Saved | Confirming) {
                 self.describe_dialogs();
             }
@@ -284,7 +285,7 @@ impl Driver {
         if stats.titles.last().map(String::as_str) != Some(state) {
             stats.titles.push(state.to_owned());
         }
-        if data.case.extra() || data.case == Case::Duplicate {
+        if data.case.extra() || matches!(data.case, Case::Duplicate | Case::Queue) {
             return self.extra(main, state, data, elapsed - visible, stats);
         }
         if let Some(path) = &data.capture
@@ -392,6 +393,7 @@ impl Driver {
             | Case::Settings
             | Case::Batch
             | Case::Duplicate
+            | Case::Queue
             | Case::Keep
             | Case::Retry
                 if matches!(self.phase, Phase::Closing) =>

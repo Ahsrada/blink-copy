@@ -162,6 +162,16 @@ impl Fixture {
 
     pub(super) fn batch_input(&self) -> Result<String> {
         let source = self.root.join(SOURCE);
+        if self.case == Case::Queue {
+            // Job 1 writes destination/source/00000.bin. Job 2 would write
+            // destination/00000.bin. Neither input is outside this fixture.
+            self.check_queue_target()?;
+            return source
+                .join(SINGLE)
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "대기 작업의 원본 경로 인코딩 오류".into());
+        }
         let mut lines = Vec::new();
         for name in self.original.files.keys() {
             lines.push(
@@ -186,6 +196,14 @@ impl Fixture {
             );
         }
         Ok(lines.join("\r\n"))
+    }
+
+    pub(super) fn check_queue_target(&self) -> Result<()> {
+        match fs::symlink_metadata(self.destination.join(SINGLE)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => Err("대기 중 취소할 두 번째 작업의 결과물이 존재합니다.".into()),
+        }
     }
 
     pub(super) fn verify_conflict(&self, source: &str, target: &str) -> Result<()> {
@@ -228,6 +246,9 @@ impl Fixture {
 
     pub(super) fn verify(&self) -> Result<Manifest> {
         common::verify(&self.root.join(SOURCE), &self.original)?;
+        if self.case == Case::Queue {
+            self.check_queue_target()?;
+        }
         let output = match self.case {
             Case::Duplicate => {
                 let second = blake3::hash(SECOND_BYTES);
@@ -275,7 +296,7 @@ impl Fixture {
                 }
                 output
             }
-            Case::Complete | Case::Quiet | Case::Batch | Case::Retry => Manifest {
+            Case::Complete | Case::Quiet | Case::Batch | Case::Retry | Case::Queue => Manifest {
                 files: self.original.files.clone(),
                 file_size: self.original.file_size,
             },

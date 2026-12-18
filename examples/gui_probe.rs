@@ -1,4 +1,4 @@
-//! Usage: gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate]
+//! Usage: gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate|queue]
 //! Run interactively on a test desktop. No mouse, keyboard, shell registration,
 //! clipboard, or foreground-window automation. Failure retains the fixture.
 //! "capture" is separate from "all": it saves only the two child window BMPs.
@@ -6,6 +6,8 @@
 //! and retry. Its child windows share only the probe's private profile.
 //! "duplicate" submits two different files with one name to an empty folder
 //! and checks that the second conflict cannot overwrite the first result.
+//! "queue" pauses a folder copy, queues and cancels one file in the same
+//! window, then resumes and verifies the complete folder and no extra output.
 //! QPC starts immediately before spawn, so acceptance includes process startup.
 //! Polling may miss short-lived windows and memory peaks. WM_NULL measures a
 //! round trip through the UI thread, not time to paint. A failed send while
@@ -46,6 +48,7 @@ enum Case {
     Settings,
     Batch,
     Duplicate,
+    Queue,
     Keep,
     Retry,
 }
@@ -62,12 +65,13 @@ impl Case {
             Self::Settings => "settings",
             Self::Batch => "batch",
             Self::Duplicate => "duplicate",
+            Self::Queue => "queue",
             Self::Keep => "keep",
             Self::Retry => "retry",
         }
     }
     fn large(self) -> bool {
-        matches!(self, Self::Complete | Self::Cancel)
+        matches!(self, Self::Complete | Self::Cancel | Self::Queue)
     }
     fn form(self) -> bool {
         matches!(
@@ -188,7 +192,7 @@ fn run(exe: &Path, root: &Path, case: Case, capture: bool) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    const USAGE: &str = "gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate]";
+    const USAGE: &str = "gui_probe.exe <blink-copy.exe> [all|quiet|complete|cancel|skip|error|capture|extra|duplicate|queue]";
     if !(1..=2).contains(&args.len()) {
         return Err(USAGE.into());
     }
@@ -208,8 +212,10 @@ fn main() -> Result<()> {
         || !exe
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-        || (!matches!(selected, "all" | "capture" | "extra" | "duplicate")
-            && !cases.iter().any(|c| c.name() == selected))
+        || (!matches!(
+            selected,
+            "all" | "capture" | "extra" | "duplicate" | "queue"
+        ) && !cases.iter().any(|c| c.name() == selected))
     {
         return Err(USAGE.into());
     }
@@ -248,6 +254,8 @@ fn main() -> Result<()> {
     }
     if selected == "duplicate" {
         run(&exe, &root, Case::Duplicate, false)?;
+    } else if selected == "queue" {
+        run(&exe, &root, Case::Queue, false)?;
     }
     for case in cases {
         if selected == "all" || selected == case.name() {
