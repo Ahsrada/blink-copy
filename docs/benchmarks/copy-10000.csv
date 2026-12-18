@@ -1,0 +1,7 @@
+base,mode,position,engine,files,bytes,prepare_ms,source_flush_ms,copy_ms,target_flush_ms,target_verify_ms,source_verify_ms,files_per_second,mib_per_second,mib_per_second_with_flush,saetta_internal_s,blake3
+D:\test,small,1,Saetta,10000,40960000,3905.619,0.000,8725.619,0.000,8964.583,90.660,1146.05,4.48,4.48,8.5395889,ok
+D:\test,small,2,Blink,10000,40960000,3905.619,0.000,8262.801,0.000,8620.533,90.660,1210.24,4.73,4.73,,ok
+E:\test,small,1,Blink,10000,40960000,4017.669,0.000,3654.265,0.000,9314.650,304.643,2736.53,10.69,10.69,,ok
+E:\test,small,2,Saetta,10000,40960000,4017.669,0.000,1609.313,0.000,8618.282,304.643,6213.83,24.27,24.27,1.3919712,ok
+F:\test,small,1,Saetta,10000,40960000,69841.332,0.000,46496.548,0.000,9548.784,86.915,215.07,0.84,0.84,46.3022441,ok
+F:\test,small,2,Blink,10000,40960000,69841.332,0.000,97530.348,0.000,8911.239,86.915,102.53,0.40,0.40,,ok

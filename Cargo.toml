@@ -1,0 +1,27 @@
+[package]
+name = "blink-copy"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# 0.60 ships GNU import libraries via windows-targets. The standalone Rust
+# toolchain lacks the external assembler required by 0.61's raw-dylib build.
+windows-sys = { version = "0.60", features = [
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
+] }
+
+[dev-dependencies]
+blake3 = { version = "1", features = ["pure"] }
+serde_json = "1"
+windows-sys = { version = "0.60", features = ["Win32_System_Com"] }

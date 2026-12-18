@@ -1,0 +1,320 @@
+{
+  "package": "WumingDev.SaettaFastFileCopy 1.4.9.0 x64",
+  "rea_version": "6.4.0",
+  "native_decompiler": "provider_unavailable",
+  "rea_evidence_summary": [
+    {
+      "file": "Saetta.exe",
+      "sha256": "6b662614ced6f8204bf43df9739524688a1d86db1bec2093b10987cfd2c87967",
+      "operation": "inspect_artifact",
+      "provider": "rea-artifact-graph",
+      "evidence_id": "ev_f51878945209a2f1e939ecdc01d22baf5d8abe1f9f947bf7d83ec5b4b37364f8",
+      "manifest_id": "agm_eda8a65df70f650b3061d3463b01f452332f494b1aee1ac5e576fbd92cbdcd5d"
+    },
+    {
+      "file": "Saetta.exe",
+      "sha256": "6b662614ced6f8204bf43df9739524688a1d86db1bec2093b10987cfd2c87967",
+      "operation": "inspect_pe_resources",
+      "provider": "rea-pe-resources",
+      "evidence_id": "ev_82ca8484533dfd54d4be86fbf70cd36dbcb950f988ab252712eb23521c140fa8",
+      "machine": 34404,
+      "coverage": {
+        "status": "complete",
+        "examined_entries": 29,
+        "resources": 13
+      }
+    },
+    {
+      "file": "SaettaCopy.exe",
+      "sha256": "076e8c60cef99f8f80195e1653695a1cf906c8252f62530986766eab664bbb5e",
+      "operation": "inspect_pe_resources",
+      "provider": "rea-pe-resources",
+      "evidence_id": "ev_393667ad3f5aec9b84238050ec1f598b60aa875695f9d5916791521e2235270a",
+      "machine": 34404,
+      "coverage": {
+        "status": "complete",
+        "examined_entries": 3,
+        "resources": 1
+      }
+    },
+    {
+      "file": "SaettaShellExtension.dll",
+      "sha256": "2d53692f711327b8fa6ac530da56c2e7d9fa083df557312ce0abcc24e38e983a",
+      "operation": "inspect_pe_resources",
+      "provider": "rea-pe-resources",
+      "evidence_id": "ev_ca713968cb2eadc092193dfbc94c925af2362254859a0ea2a26aabce6ff031af",
+      "machine": 34404,
+      "coverage": {
+        "status": "complete",
+        "examined_entries": 355,
+        "resources": 176
+      }
+    },
+    {
+      "file": "Saetta.winmd",
+      "sha256": "378204a0598951f7c9d61230c78b939b612dca29041e7afb741f0d5851a9da6b",
+      "operation": "inspect_managed_artifact",
+      "provider": "rea-dotnet-static",
+      "evidence_id": "ev_b9ae1092803d3beb18e4fb47783f89a35093cac8dc4465aabe732f98697e46b6"
+    },
+    {
+      "file": "Saetta.winmd",
+      "sha256": "378204a0598951f7c9d61230c78b939b612dca29041e7afb741f0d5851a9da6b",
+      "operation": "inspect_managed_members",
+      "provider": "rea-dotnet-static",
+      "evidence_id": "ev_23e852b7be931a223ac6b115aeb5c26cb21b8fc84e01f09d132b6c70d0f8bf74",
+      "coverage": {
+        "state": "partial",
+        "issues": []
+      },
+      "mvid": "3120a4cd-2fdc-4e5f-8c9e-79c932f21ddc",
+      "types": 71,
+      "methods": 490,
+      "absent_bodies": 490,
+      "selected_methods": [
+        {
+          "token": "0x06000056",
+          "declaring_type": "Saetta.ICopyBase",
+          "name": "get_FinishedItemCount"
+        },
+        {
+          "token": "0x06000057",
+          "declaring_type": "Saetta.ICopyBase",
+          "name": "get_ItemCount"
+        },
+        {
+          "token": "0x0600005b",
+          "declaring_type": "Saetta.ICopyBase",
+          "name": "TogglePause"
+        },
+        {
+          "token": "0x0600005c",
+          "declaring_type": "Saetta.ICopyBase",
+          "name": "Cancel"
+        },
+        {
+          "token": "0x0600005e",
+          "declaring_type": "Saetta.ICopyBase",
+          "name": "add_Finished"
+        },
+        {
+          "token": "0x06000060",
+          "declaring_type": "Saetta.ICopyDialog",
+          "name": "get_Jobs"
+        },
+        {
+          "token": "0x060000c1",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "ReplaceDuplicates"
+        },
+        {
+          "token": "0x060000c2",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "SkipDuplicates"
+        },
+        {
+          "token": "0x060000c3",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "CompareDuplicates"
+        },
+        {
+          "token": "0x060000c5",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "get_PendingJobs"
+        },
+        {
+          "token": "0x060000c8",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "get_IsCompleted"
+        },
+        {
+          "token": "0x060000c9",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "get_CopiedBytes"
+        },
+        {
+          "token": "0x060000e0",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "get_CanRetry"
+        },
+        {
+          "token": "0x060000e3",
+          "declaring_type": "Saetta.IRobocopyViewModel",
+          "name": "get_WaitsForTurn"
+        },
+        {
+          "token": "0x060000f4",
+          "declaring_type": "Saetta.ISettingsViewModel",
+          "name": "get_KeyboardPaste"
+        },
+        {
+          "token": "0x060000f8",
+          "declaring_type": "Saetta.ISettingsViewModel",
+          "name": "get_ConflictBehavior"
+        },
+        {
+          "token": "0x06000100",
+          "declaring_type": "Saetta.ISettingsViewModel",
+          "name": "get_VerifyCopies"
+        },
+        {
+          "token": "0x06000102",
+          "declaring_type": "Saetta.ISettingsViewModel",
+          "name": "get_VerifyAlgorithm"
+        }
+      ]
+    }
+  ],
+  "independent_pe_observations": [
+    {
+      "file": "Saetta.exe",
+      "selected_imports": [
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateFileW",
+          "ilt_offset": 5240544
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "ReadFile",
+          "ilt_offset": 5240552
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "GetDriveTypeW",
+          "ilt_offset": 5240688
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "WriteFile",
+          "ilt_offset": 5240808
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateProcessW",
+          "ilt_offset": 5241120
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateIoCompletionPort",
+          "ilt_offset": 5241168
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "FindFirstFileExW",
+          "ilt_offset": 5241376
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CopyFile2",
+          "ilt_offset": 5241400
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "SetFileInformationByHandle",
+          "ilt_offset": 5241408
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "FlushFileBuffers",
+          "ilt_offset": 5241520
+        },
+        {
+          "dll": "USER32.dll",
+          "func": "SetWindowsHookExW",
+          "ilt_offset": 5244104
+        },
+        {
+          "dll": "blake3.dll",
+          "func": "blake3_hasher_update",
+          "ilt_offset": 5246016
+        }
+      ]
+    },
+    {
+      "file": "SaettaCopy.exe",
+      "selected_imports": [
+        {
+          "dll": "KERNEL32.dll",
+          "func": "FindFirstFileExW",
+          "ilt_offset": 639248
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "WriteFile",
+          "ilt_offset": 639312
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateFileW",
+          "ilt_offset": 639440
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "SetFileInformationByHandle",
+          "ilt_offset": 639552
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "GetOverlappedResult",
+          "ilt_offset": 639600
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CopyFile2",
+          "ilt_offset": 639664
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "GetDriveTypeW",
+          "ilt_offset": 639720
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "ReadFile",
+          "ilt_offset": 639776
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "FlushFileBuffers",
+          "ilt_offset": 639808
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateThread",
+          "ilt_offset": 640056
+        }
+      ]
+    },
+    {
+      "file": "SaettaShellExtension.dll",
+      "selected_imports": [
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateProcessW",
+          "ilt_offset": 403736
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "FindFirstFileExW",
+          "ilt_offset": 403760
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "CreateFileW",
+          "ilt_offset": 403824
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "SetFileInformationByHandle",
+          "ilt_offset": 403856
+        },
+        {
+          "dll": "KERNEL32.dll",
+          "func": "WriteFile",
+          "ilt_offset": 403920
+        }
+      ]
+    }
+  ]
+}

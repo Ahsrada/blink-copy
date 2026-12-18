@@ -1,0 +1,13 @@
+base,files,position,prefetch,wall_ms,files_sec,blake3
+D:\test,1024,1,false,377.327,2713.8,ok
+D:\test,1024,2,true,330.067,3102.4,ok
+D:\test,1024,3,true,342.918,2986.1,ok
+D:\test,1024,4,false,342.894,2986.3,ok
+E:\test,2048,1,false,334.042,6131.0,ok
+E:\test,2048,2,true,304.889,6717.2,ok
+E:\test,2048,3,true,321.842,6363.4,ok
+E:\test,2048,4,false,326.763,6267.5,ok
+F:\test,384,1,false,1537.190,249.8,ok
+F:\test,384,2,true,1357.943,282.8,ok
+F:\test,384,3,true,962.901,398.8,ok
+F:\test,384,4,false,1073.636,357.7,ok
