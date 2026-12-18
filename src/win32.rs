@@ -222,6 +222,16 @@ pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) ->
 }
 
 fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<Created> {
+    stage_with_options(source, target, state, retain, 0)
+}
+
+fn stage_with_options(
+    source: &Path,
+    target: &Path,
+    state: &Progress,
+    retain: bool,
+    options: u32,
+) -> io::Result<Created> {
     let context = Context {
         state,
         retain,
@@ -231,7 +241,7 @@ fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Re
     };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
-        dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS,
+        dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS | options,
         pProgressRoutine: Some(progress),
         pvCallbackContext: std::ptr::from_ref(&context).cast_mut().cast(),
         ..Default::default()
@@ -295,8 +305,13 @@ fn clean_failed_stage(target: &Path, id: &FileId, error: io::Error) -> io::Error
 }
 
 fn cleanup_error(target: &Path, error: io::Error, cleanup: io::Error) -> io::Error {
+    let kind = if error.kind() == io::ErrorKind::Interrupted {
+        io::ErrorKind::Other
+    } else {
+        error.kind()
+    };
     io::Error::new(
-        error.kind(),
+        kind,
         format!(
             "{error} 임시 파일 정리 실패  {}  {cleanup}",
             target.display()

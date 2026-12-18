@@ -71,7 +71,7 @@ impl fmt::Display for Preserve {
 
 impl std::error::Error for Preserve {}
 
-pub(super) fn preserve_on_error(error: &io::Error) -> bool {
+pub(crate) fn preserve_on_error(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|e| e.is::<Preserve>())
 }
 
@@ -119,7 +119,7 @@ fn check_replacement(old: &File) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> io::Result<()> {
+pub(crate) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> io::Result<()> {
     let incoming = handle_id(file)?;
     let Some(&expected) = approved else {
         return rename(file, incoming, target);
@@ -165,4 +165,5 @@ pub(super) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> 
 }
 
 #[cfg(test)]
+#[path = "fsops/tests.rs"]
 mod tests;

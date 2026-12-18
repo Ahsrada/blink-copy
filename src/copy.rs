@@ -263,7 +263,7 @@ fn finish_publication(
             if let Err(cleanup) = win32::discard(staged) {
                 return Err(at(
                     temp,
-                    Error::new(e.kind(), format!("{e} 임시 파일 정리 실패  {cleanup}")),
+                    Error::other(format!("{e} 임시 파일 정리 실패  {cleanup}")),
                 ));
             }
             Err(at(target, e))

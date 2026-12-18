@@ -44,6 +44,7 @@ impl Status {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub id: JobId,
+    pub identifying: bool,
     pub request: Arc<Request>,
     pub status: Status,
     /// Reply with the same job ID and token. Each prompt gets a new token.
@@ -125,6 +126,7 @@ struct Prompt {
 struct State {
     status: Status,
     started: bool,
+    admitted: bool,
     retried: bool,
     token: u64,
     prompt: Option<Prompt>,
@@ -157,7 +159,7 @@ struct Job {
 }
 
 impl Job {
-    fn execute(&self) {
+    fn execute(&self, selection: &transfer::Selection) {
         {
             let mut state = self.state.lock().unwrap();
             if state.status.is_finished() {
@@ -175,6 +177,7 @@ impl Job {
                 &self.request,
                 &self.progress,
                 self.retry.as_ref(),
+                Some(selection),
                 |conflict| self.ask(conflict),
             )
         }))
@@ -188,6 +191,9 @@ impl Job {
 
     fn finish(&self, result: io::Result<()>) {
         let mut state = self.state.lock().unwrap();
+        if state.status == Status::Cancelled {
+            return;
+        }
         // A late cancel cannot undo an already successful final publication.
         let status = match result {
             Ok(()) if self.progress.failed.load(Relaxed) == 0 => Status::Completed,
@@ -269,6 +275,7 @@ impl Job {
         );
         Snapshot {
             id: self.id,
+            identifying: !state.admitted && state.status == Status::Queued,
             request: self.request.clone(),
             status: state.status,
             conflict: state
@@ -309,21 +316,54 @@ pub struct Queue {
     sender: Option<mpsc::Sender<Arc<Job>>>,
     closing: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    admission: Option<JoinHandle<()>>,
 }
 
 impl Queue {
     pub fn new() -> io::Result<Self> {
-        let (sender, receiver) = mpsc::channel::<Arc<Job>>();
+        let (sender, pending) = mpsc::channel::<Arc<Job>>();
+        let (prepared, receiver) = mpsc::channel::<(Arc<Job>, transfer::Selection)>();
         let closing = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&closing);
+        // Do not query even a single network path on the GUI thread. This
+        // worker only identifies explicitly selected items, never their trees.
+        let admission = thread::Builder::new()
+            .name("blink-selection".into())
+            .spawn(move || {
+                for job in pending {
+                    if stopped.load(Acquire) {
+                        break;
+                    }
+                    if job.progress.cancelled.load(Acquire) {
+                        continue;
+                    }
+                    let result = transfer::capture(&job.request, &job.progress);
+                    {
+                        let mut state = job.state.lock().unwrap();
+                        if state.status.is_finished() {
+                            continue;
+                        }
+                        state.admitted = true;
+                    }
+                    match result {
+                        Err(e) => job.finish(Err(e)),
+                        Ok(selection) => {
+                            if prepared.send((job, selection)).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })?;
         let stopped = Arc::clone(&closing);
         let worker = thread::Builder::new()
             .name("blink-jobs".into())
             .spawn(move || {
-                for job in receiver {
+                for (job, selection) in receiver {
                     if stopped.load(Acquire) {
                         break;
                     }
-                    job.execute();
+                    job.execute(&selection);
                 }
             })?;
         Ok(Self {
@@ -331,6 +371,7 @@ impl Queue {
             sender: Some(sender),
             closing,
             worker: Some(worker),
+            admission: Some(admission),
         })
     }
 
@@ -474,6 +515,9 @@ impl Drop for Queue {
             job.cancel();
         }
         drop(self.sender.take());
+        if let Some(worker) = self.admission.take() {
+            let _ = worker.join();
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -647,6 +691,40 @@ mod tests {
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(report, fs::read_to_string(&log).unwrap());
+    }
+
+    #[test]
+    fn queued_move_rejects_a_new_object_at_either_accepted_path() {
+        for swap_dest in [false, true] {
+            let dir = Fixture::new();
+            let mut queue = Queue::new().unwrap();
+            let first = queue.enqueue(dir.request(&["one"]));
+            wait(&queue, first, Status::Waiting);
+            let mut request = dir.request(&["new"]);
+            request.operation = Operation::Move;
+            request.destination = dir.0.join("other");
+            fs::create_dir(&request.destination).unwrap();
+            let id = queue.enqueue(request);
+            let deadline = Instant::now() + TIMEOUT;
+            while queue.snapshot(id).unwrap().identifying {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(queue.snapshot(id).unwrap().status, Status::Queued);
+            if swap_dest {
+                fs::rename(dir.0.join("other"), dir.0.join("original")).unwrap();
+                fs::create_dir(dir.0.join("other")).unwrap();
+            } else {
+                fs::rename(dir.0.join("new"), dir.0.join("original")).unwrap();
+                fs::write(dir.0.join("new"), b"input").unwrap();
+            }
+            assert!(queue.cancel(first));
+            let error = wait(&queue, id, Status::Failed);
+            assert!(error.error.unwrap().contains("대기 중"));
+            assert!(dir.0.join("original").exists());
+            assert_eq!(fs::read(dir.0.join("new")).unwrap(), b"input");
+            assert!(!dir.0.join("other/new").exists());
+        }
     }
 
     #[test]

@@ -78,6 +78,88 @@ fn applies_one_conflict_answer_to_the_remaining_items_of_one_job() {
 }
 
 #[test]
+fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
+    let dir = Temp::new();
+    let mut request = dir.request();
+    request.operation = Operation::Move;
+    request.policy = Policy::Overwrite;
+    let state = Progress::default();
+    let target = copy::checked_root(&request.destination).unwrap();
+    // Simulate a second directory entry resolving to an earlier output on
+    // the destination volume. Do not require a case-sensitive test volume.
+    let mut job = Job {
+        req: &request,
+        state: &state,
+        policy: Policy::Overwrite,
+        ask: |_: &Conflict| -> io::Result<Decision> { panic!() },
+        destination_id: win32::file_id(&target).unwrap(),
+        pending: Vec::new(),
+        published: HashSet::new(),
+    };
+    fs::create_dir(dir.0.join("second")).unwrap();
+    fs::write(dir.0.join("second/a"), b"second").unwrap();
+    let process = |job: &mut Job<'_, _>, name: &str| {
+        let path = copy::checked_root(&dir.0.join(name)).unwrap();
+        let (id, meta) = inspect(&path).unwrap();
+        job.transfer_root(
+            &Root {
+                path,
+                id,
+                files: 1,
+                bytes: meta.len(),
+            },
+            &target,
+        )
+    };
+    process(&mut job, "a").unwrap();
+    assert_eq!(
+        process(&mut job, "second/a").unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(dir.0.join("second/a")).unwrap(), b"second");
+    assert_eq!(fs::read(dir.0.join("dest/a")).unwrap(), b"source");
+    assert!(!dir.0.join("a").exists());
+}
+
+#[test]
+fn collision_dialog_holds_the_source_and_move_rechecks_its_identity() {
+    for operation in [Operation::Copy, Operation::Move] {
+        let dir = Temp::new();
+        let mut request = dir.request();
+        request.operation = operation;
+        request.sources.truncate(1);
+        run(&request, &Progress::default(), |c| {
+            assert!(fs::write(&c.source, b"changed").is_err());
+            Ok(Decision {
+                action: Policy::Overwrite,
+                all: false,
+            })
+        })
+        .unwrap();
+        assert_eq!(fs::read(dir.0.join("dest/a")).unwrap(), b"source");
+        assert_eq!(dir.0.join("a").exists(), operation == Operation::Copy);
+    }
+}
+
+#[test]
+fn verified_copy_never_succeeds_when_a_directory_stream_would_be_lost() {
+    let dir = Temp::new();
+    let src = dir.0.join("tree");
+    fs::create_dir(&src).unwrap();
+    fs::write(dir.0.join("tree:comment"), b"notes").unwrap();
+    let req = Request {
+        operation: Operation::Copy,
+        policy: Policy::Ask,
+        verify: true,
+        sources: vec![src],
+        destination: dir.0.join("dest"),
+    };
+    run(&req, &Progress::default(), |_| panic!()).unwrap_err();
+    assert!(!dir.0.join("dest/tree").exists());
+    assert_eq!(fs::read(dir.0.join("tree:comment")).unwrap(), b"notes");
+}
+
+#[test]
 fn replacement_during_consent_never_inherits_the_approval() {
     let dir = Temp::new();
     let req = dir.request();

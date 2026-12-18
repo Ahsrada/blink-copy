@@ -148,7 +148,7 @@ pub(crate) fn ensure_plain_directory(dir: &Path) -> io::Result<()> {
     let _guard = open(dir, true)?;
     if !list(dir, true)?.is_empty() {
         return Err(mismatch(
-            "추가 데이터 스트림이 있는 폴더는 삭제하지 않습니다.",
+            "추가 데이터 스트림이 있는 폴더는 검증 복사 또는 병합 이동을 지원하지 않습니다.",
             dir,
         ));
     }

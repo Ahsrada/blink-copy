@@ -170,6 +170,17 @@ fn cancellation_and_late_failures_do_not_commit_or_overwrite() -> io::Result<()>
 }
 
 #[test]
+fn cancelled_job_with_a_cleanup_error_requires_user_attention() {
+    let e = cleanup_error(
+        Path::new("retained.part"),
+        io::ErrorKind::Interrupted.into(),
+        io::ErrorKind::PermissionDenied.into(),
+    );
+    assert_ne!(e.kind(), io::ErrorKind::Interrupted);
+    assert!(e.to_string().contains("retained.part"));
+}
+
+#[test]
 fn failed_cleanup_reports_the_path_and_preserves_a_substituted_file() -> io::Result<()> {
     let dir = Fixture::new()?;
     let source = dir.0.join("input.bin");

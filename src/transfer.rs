@@ -1,7 +1,10 @@
 //! Explicit copy/move operations. Ordinary, conflict-free copies keep the bounded pipeline.
-mod fsops;
+#[path = "transfer/fsops.rs"]
+pub(crate) mod fsops;
+#[path = "transfer/staged.rs"]
 mod staged;
 #[cfg(test)]
+#[path = "transfer/tests.rs"]
 mod tests;
 use crate::{
     copy::{self, Progress},
@@ -87,6 +90,67 @@ struct Root {
     bytes: u64,
 }
 
+// A second worker captures selected roots before a job waits behind a
+// potentially long transfer. Paths alone cannot identify a queued move.
+#[derive(PartialEq, Eq)]
+struct Selected {
+    id: FileId,
+    len: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+}
+
+impl Selected {
+    fn new(id: FileId, m: &Metadata) -> Self {
+        Self {
+            id,
+            len: m.len(),
+            modified: m.modified().ok(),
+            created: m.created().ok(),
+        }
+    }
+}
+
+pub(crate) struct Selection {
+    dest: FileId,
+    sources: Vec<Selected>,
+    targets: Vec<Option<Selected>>,
+}
+
+fn target_stamp(target: &Path) -> io::Result<Option<Selected>> {
+    match inspect(target) {
+        Ok((id, m)) => Ok(Some(Selected::new(id, &m))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn capture(req: &Request, state: &Progress) -> io::Result<Selection> {
+    let path = copy::checked_root(&req.destination)?;
+    let dest = win32::file_id(&path)?;
+    let mut sources = Vec::with_capacity(req.sources.len());
+    let mut targets = Vec::new();
+    for source in &req.sources {
+        if state.cancelled.load(Relaxed) {
+            return Err(ErrorKind::Interrupted.into());
+        }
+        let source = copy::checked_root(source)?;
+        let (id, meta) = inspect(&source)?;
+        sources.push(Selected::new(id, &meta));
+        if req.policy == Policy::Overwrite {
+            let name = source
+                .file_name()
+                .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+            targets.push(target_stamp(&path.join(name))?);
+        }
+    }
+    Ok(Selection {
+        dest,
+        sources,
+        targets,
+    })
+}
+
 fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
     let mut stack: Vec<(File, fs::ReadDir)> = Vec::new();
     let mut next = Some(path.to_path_buf());
@@ -115,7 +179,12 @@ fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
     Ok((files, bytes))
 }
 
-fn plan(req: &Request, dest: &Path, state: &Progress) -> io::Result<Vec<Root>> {
+fn plan(
+    req: &Request,
+    dest: &Path,
+    state: &Progress,
+    selected: Option<&Selection>,
+) -> io::Result<Vec<Root>> {
     if req.sources.is_empty() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -143,6 +212,25 @@ fn plan(req: &Request, dest: &Path, state: &Progress) -> io::Result<Vec<Root>> {
         }
         let name = path.file_name().unwrap();
         let target = dest.join(name);
+        if let Some(selection) = selected {
+            let index = roots.len();
+            if selection.sources.get(index) != Some(&Selected::new(id, &m)) {
+                return Err(issue(
+                    ErrorKind::InvalidData,
+                    &path,
+                    "대기 중 원본이 바뀌었습니다. 다시 선택하세요.",
+                ));
+            }
+            if let Some(previous) = selection.targets.get(index)
+                && &target_stamp(&target)? != previous
+            {
+                return Err(issue(
+                    ErrorKind::InvalidData,
+                    &target,
+                    "대기 중 대상이 바뀌었습니다. 다시 선택하세요.",
+                ));
+            }
+        }
         if req.policy != Policy::KeepBoth && !names.insert(name.to_string_lossy().to_lowercase()) {
             return Err(issue(
                 ErrorKind::AlreadyExists,
@@ -235,6 +323,7 @@ struct Job<'a, F> {
     ask: F,
     destination_id: FileId,
     pending: Vec<staged::Removal>,
+    published: HashSet<FileId>,
 }
 
 impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
@@ -282,6 +371,9 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             let mut target = natural.clone();
             let mut suffix = 1;
             let mut keep_both = false;
+            // Keep the exact source shown to the user pinned until publication,
+            // even if a numbered target has to be tried more than once.
+            let mut consent_source = None;
             loop {
                 self.state.check()?;
                 let mut approved = None;
@@ -306,7 +398,25 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                                 "원본과 대상이 같습니다.",
                             ));
                         }
-                        match self.decide(&src, &target, &meta, &existing)? {
+                        let displayed = if self.policy == Policy::Ask {
+                            let guard = copy::pin(
+                                &src,
+                                FILE_SHARE_READ
+                                    | FILE_SHARE_DELETE
+                                    | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
+                            )?;
+                            if win32::handle_id(&guard.0)? != id {
+                                return Err(issue(
+                                    ErrorKind::InvalidData,
+                                    &src,
+                                    "확인할 원본이 바뀌었습니다.",
+                                ));
+                            }
+                            &consent_source.insert(guard).1
+                        } else {
+                            &meta
+                        };
+                        match self.decide(&src, &target, displayed, &existing)? {
                             Policy::Skip => {
                                 let (skipped, size) = if let Some(root) = selection {
                                     (root.files, root.bytes)
@@ -324,6 +434,15 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                                 continue;
                             }
                             Policy::Overwrite if meta.is_dir() == existing.is_dir() => {
+                                // A case-sensitive source or a short-name alias can
+                                // map two different inputs to one destination.
+                                if self.published.contains(&target_id) {
+                                    return Err(issue(
+                                        ErrorKind::AlreadyExists,
+                                        &target,
+                                        "이 작업에서 이미 반영한 항목입니다. 중복 원본을 보존했습니다.",
+                                    ));
+                                }
                                 approved = Some(Approval {
                                     id: target_id,
                                     _pin: pin,
@@ -409,6 +528,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             let handle = fsops::for_rename(src, &id, meta.is_dir())?;
             self.state.check()?;
             fsops::publish(&handle, target, approved)?;
+            self.published.insert(id);
             self.state.files.fetch_add(files, Relaxed);
             self.state.bytes.fetch_add(bytes, Relaxed);
             return Ok(None);
@@ -427,10 +547,11 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             && root.is_some()
         {
             copy::copy(&[src.to_owned()], dest_parent, self.state)?;
+            self.published.insert(win32::file_id(target)?);
             return Ok(None);
         }
         if info.is_dir() {
-            if moving {
+            if moving || self.req.verify {
                 verify::ensure_plain_directory(src)?;
             }
             if !merging {
@@ -438,6 +559,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             }
             let dest_pin = copy::pin_destination(target)?;
             let dest_id = win32::handle_id(&dest_pin)?;
+            self.published.insert(dest_id);
             if approved.is_some_and(|expected| *expected != dest_id) {
                 return Err(issue(
                     ErrorKind::InvalidData,
@@ -462,6 +584,7 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             moving || self.req.verify,
             moving,
         )?;
+        self.published.insert(dest_id);
         if moving {
             self.pending
                 .push(staged::Removal::new(src, id, target, dest_id, false));
@@ -486,13 +609,14 @@ pub(crate) fn run(
     state: &Progress,
     resolve: impl FnMut(&Conflict) -> io::Result<Decision>,
 ) -> io::Result<()> {
-    run_checked(req, state, None, resolve)
+    run_checked(req, state, None, None, resolve)
 }
 
 pub(crate) fn run_checked(
     req: &Request,
     state: &Progress,
     retry: Option<&copy::retry::Retry>,
+    selected: Option<&Selection>,
     resolve: impl FnMut(&Conflict) -> io::Result<Decision>,
 ) -> io::Result<()> {
     let outcome = (|| {
@@ -500,7 +624,15 @@ pub(crate) fn run_checked(
         let _guards = retry.map(copy::retry::Retry::validate).transpose()?;
         let dest = copy::checked_root(&req.destination)?;
         let destination = copy::pin_destination(&dest)?;
-        let roots = plan(req, &dest, state)?;
+        let destination_id = win32::handle_id(&destination)?;
+        if selected.is_some_and(|s| s.dest != destination_id) {
+            return Err(issue(
+                ErrorKind::InvalidData,
+                &dest,
+                "대기 중 대상 폴더가 바뀌었습니다. 다시 선택하세요.",
+            ));
+        }
+        let roots = plan(req, &dest, state, selected)?;
         if let Some(retry) = retry
             && !matches!(roots.as_slice(),[root] if root.id==retry.source_id() && root.path==retry.source && dest==retry.destination)
         {
@@ -515,8 +647,9 @@ pub(crate) fn run_checked(
             state,
             policy: req.policy,
             ask: resolve,
-            destination_id: win32::handle_id(&destination)?,
+            destination_id,
             pending: Vec::new(),
+            published: HashSet::new(),
         };
         for (index, root) in roots.iter().enumerate() {
             let result = job.transfer_root(root, &dest);

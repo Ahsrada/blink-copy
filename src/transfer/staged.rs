@@ -13,7 +13,7 @@ fn cleanup(file: &File, path: &Path, error: Error) -> Error {
     match win32::discard(file) {
         Ok(()) => error,
         Err(e) => issue(
-            error.kind(),
+            ErrorKind::Other,
             path,
             &format!("{error} · 임시 파일 정리 실패  {e}"),
         ),
