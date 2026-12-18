@@ -2,23 +2,25 @@
 
 Windows 10·11 x64용 파일 복사·이동 프로그램입니다. 기능과 안전 규칙은 [초기 설계 사양](docs/rust-win32-file-copy.md)에 정리했습니다.
 
-## 1단계에서 시험할 수 있는 기능
+**[사용 설명서](docs/guide.md)** · [진행 상황](docs/roadmap.md) · [복사·이동과 검증](docs/transfer.md) · [탐색기 연동](docs/explorer-integration.md) · [안전성 시험](docs/safety.md) · [제3자 고지](docs/third-party.md)
 
-현재 버전은 `CopyFile2`로 새 파일과 폴더를 복사하는 콘솔 프로그램입니다. 아래 명령은 프로젝트 루트에서 빌드한 뒤 실행합니다. 대상 폴더는 미리 만들어 두세요.
+## 시작하기
+
+배포 ZIP을 풀고 `blink-copy.exe`를 실행합니다. 파일이나 폴더를 창에 끌어 놓고 기존 대상 폴더를 지정한 뒤 복사 또는 이동을 시작합니다. 실행만으로 탐색기 메뉴나 기본 동작이 바뀌지 않습니다. 설정에서 현재 사용자 메뉴를 추가한 경우 실행 파일을 옮기거나 삭제하기 전에 같은 위치에서 메뉴를 제거하세요.
+
+작업 목록에서 일시정지·재개·취소, 중복 처리, 실패 항목 재시도와 TSV 이력 내보내기를 지원합니다. 짧은 작업의 조용한 종료는 탐색기 명령이나 `gui copy`처럼 작업을 지정해 시작한 경우에 적용됩니다.
 
 ```powershell
-.\target\release\blink-copy.exe copy "D:\자료\사진" "D:\백업"
-.\target\release\blink-copy.exe copy-here "D:\백업"
+.\blink-copy.exe copy --verify "D:\자료\사진" "D:\백업"
+.\blink-copy.exe move --keep-both "D:\자료\도면" "E:\백업"
+.\blink-copy.exe copy-here "D:\백업"
+.\blink-copy.exe gui paste "E:\백업"
 ```
 
-첫 명령은 `D:\백업\사진`을 만듭니다. 두 번째는 탐색기에서 Ctrl+C로 선택한 파일과 폴더를 복사합니다. 클립보드의 잘라내기 요청과 가상 항목은 거절합니다. [탐색기 연동 범위](docs/explorer-integration.md)에 기본 붙여넣기와 드래그의 지원 여부를 정리했습니다.
-
-- 같은 이름이 있으면 덮어쓰기나 폴더 병합 없이 중단합니다. 원본 내부로의 복사와 정션·심볼릭 링크도 거절합니다.
-- 각 파일을 대상 폴더의 고유한 임시 이름으로 복사한 뒤 최종 이름으로 변경합니다. 로컬 NTFS의 64 KiB 이하 파일은 `CopyFile2`가 연 대상 핸들을 복제해 같은 폴더에서 이름만 바꿉니다. 핸들을 복제하지 못했거나 기존 방식을 사용하는 경우에는 임시 파일을 다시 열어 ID를 대조합니다. 작업 중 같은 이름이 생겨도 기존 파일을 교체하지 않습니다.
-- 64 KiB 이하의 파일이 16개 이상 이어지면 복사 작업이 끝날 때까지 작업자를 재사용합니다. USB 연결이 확인된 NTFS 이동식 드라이브에서는 최대 32개를 동시에 복사합니다. 그 밖의 이동식 드라이브와 탐색 지연이 없다고 보고한 고정 드라이브에서는 최대 8개, 일반 HDD에서는 한 번에 하나씩 복사합니다. 다른 폴더나 큰 파일로 넘어가기 전에 진행 중인 파일을 마칩니다.
-- 소형 파일은 원본을 미리 열어 변경을 막고, 파일 내용은 작업자가 `CopyFile2`로 복사할 때 읽습니다. 대기열에는 열어 둔 원본 핸들과 경로를 병렬 처리 시 최대 32개, 순차 처리 시 최대 4개 보관합니다.
-- 콘솔에서 Ctrl+C로 취소할 수 있습니다. 오류나 취소 이전에 완료한 파일과 만든 폴더는 남습니다. 하위 항목은 탐색 중 검사하므로 일부가 이미 복사됐을 수 있습니다.
-- 이동, 중복 선택 창, GUI와 탐색기 메뉴 등록은 아직 지원하지 않습니다.
+- CLI는 기본적으로 기존 대상을 교체하지 않습니다. `--overwrite`, `--skip`, `--keep-both` 중 하나를 선택할 수 있습니다. GUI는 중복이 있을 때 묻습니다.
+- `copy-here`는 복사만 허용합니다. `paste`는 잘라낸 항목을 이동합니다. GUI 붙여넣기는 잘라내기 이동 전에 확인합니다.
+- 다른 볼륨으로 이동할 때는 쓰기 완료 후 파일 내용과 NTFS 스트림을 대조합니다. 반영된 결과와 원본을 다시 확인한 뒤 원본을 삭제합니다. 취소해도 앞서 완료한 항목이 되돌아가지는 않습니다.
+- 기본 소형 파일 경로는 장치에 따라 HDD 1개, SSD 8개, USB 이동식 NTFS 32개의 작업자를 재사용합니다. 대기열을 제한하고 원본 잠금과 임시 파일을 유지합니다. 명시적 선행 읽기는 꺼져 있습니다.
 
 ## 프로젝트 전용 Rust 환경
 
@@ -32,10 +34,11 @@ Windows 10·11 x64용 파일 복사·이동 프로그램입니다. 기능과 안
 
 ```powershell
 .\rust.cmd cargo run -- --help
-.\rust.cmd cargo test --all-targets
+.\rust.cmd cargo test --frozen --all-targets --all-features
 .\rust.cmd cargo fmt --check
-.\rust.cmd cargo clippy --all-targets -- -D warnings
-.\rust.cmd cargo build --release
+.\rust.cmd cargo clippy --frozen --all-targets --all-features -- -D warnings
+.\rust.cmd cargo build --frozen --release
+.\rust.cmd cargo build --frozen --release --features desktop --target-dir target\desktop
 ```
 
 Rust 버전과 구성 요소는 [rust-toolchain.toml](rust-toolchain.toml)에 고정합니다. [rust.cmd](rust.cmd)는 Windows x64 GNU 툴체인과 함께 제공되는 링커를 사용합니다. 버전을 변경했다면 `.\rust.cmd setup`을 다시 실행합니다.
@@ -50,6 +53,8 @@ Rust 버전과 구성 요소는 [rust-toolchain.toml](rust-toolchain.toml)에 �
 위 경로는 Git에서 제외됩니다. `.\rust.cmd rustc --print sysroot`로 현재 컴파일러가 이 프로젝트의 `.tools`를 사용하는지 확인할 수 있습니다.
 
 환경 변수는 명령 실행 중에만 바뀝니다. 직접 실행한 `cargo`나 IDE에는 이 설정이 자동으로 적용되지 않습니다. Windows 시스템 도구와 Git, 상위 폴더의 Cargo 설정은 공유될 수 있습니다.
+
+기본 빌드는 콘솔에서 종료를 기다리는 CLI와 GUI를 함께 지원합니다. `desktop` 빌드는 콘솔 창이 뜨지 않게 Windows 하위 시스템을 사용합니다. GUI와 명령줄은 같은 엔진을 사용합니다.
 
 ## Saetta와 Blink Copy 비교
 

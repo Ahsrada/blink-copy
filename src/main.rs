@@ -1,6 +1,11 @@
+#![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
+
 mod clipboard;
 mod copy;
+mod gui;
 mod jobs;
+mod preferences;
+mod shell;
 mod storage;
 mod transfer;
 mod verify;
@@ -20,10 +25,14 @@ use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetCon
 
 const HELP: &str = "Blink Copy — 파일과 폴더 복사·이동
 
+  blink-copy [gui]
+  blink-copy gui copy|move [옵션] <원본...> <기존 대상 폴더>
+  blink-copy gui paste <기존 대상 폴더의 전체 경로>
   blink-copy copy [옵션] <원본...> <기존 대상 폴더>
   blink-copy move [옵션] <원본...> <기존 대상 폴더>
   blink-copy copy-here <기존 대상 폴더>
   blink-copy paste [옵션] <기존 대상 폴더>
+  blink-copy shell enable | disable
 
 --verify  파일 내용과 추가 스트림을 검증합니다. 다른 볼륨으로 이동할 때는 항상 검증합니다.
 --skip, --keep-both, --overwrite 중 하나로 충돌 정책을 정합니다. 기본은 중단입니다.
@@ -109,12 +118,73 @@ fn parse(args: &[std::ffi::OsString]) -> io::Result<Request> {
     })
 }
 
-fn run() -> io::Result<()> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.is_empty() || matches!(args.as_slice(),[arg] if arg=="-h" || arg=="--help") {
+fn shell_path(value: &std::ffi::OsStr) -> io::Result<PathBuf> {
+    let path = PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "탐색기에서 전체 파일 경로를 받지 못했습니다.",
+        ));
+    }
+    Ok(path)
+}
+
+fn desktop(args: &[std::ffi::OsString]) -> io::Result<()> {
+    if args.is_empty() {
+        return gui::run(None);
+    }
+    if let [verb, source] = args
+        && (verb == "pick-copy" || verb == "pick-move")
+    {
+        let source = shell_path(source)?;
+        let Some(destination) = gui::pick_folder(std::ptr::null_mut())? else {
+            return Ok(());
+        };
+        return gui::run(Some(Request {
+            operation: if verb == "pick-copy" {
+                Operation::Copy
+            } else {
+                Operation::Move
+            },
+            sources: vec![source],
+            destination,
+            verify: false,
+            policy: Policy::Ask,
+        }));
+    }
+    if args[0] == "paste" || args[0] == "copy-here" {
+        shell_path(args.last().unwrap())?;
+    }
+    let mut request = parse(args)?;
+    if args[0] == "paste" && request.operation == Operation::Move && !gui::confirm_move(&request) {
+        return Ok(());
+    }
+    if request.policy == Policy::Refuse {
+        request.policy = Policy::Ask;
+    }
+    gui::run(Some(request))
+}
+
+fn run(args: &[std::ffi::OsString]) -> io::Result<()> {
+    #[cfg(feature = "desktop")]
+    {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        // Piped stdio also works when the invoking process has no console.
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
+    if matches!(args,[arg] if arg=="-h" || arg=="--help") {
         return writeln!(io::stdout(), "{HELP}");
     }
-    let request = parse(&args)?;
+    if let [command, action] = args
+        && command == "shell"
+    {
+        return match action.to_str() {
+            Some("enable") => shell::enable(),
+            Some("disable") => shell::disable(),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
+        };
+    }
+    let request = parse(args)?;
     let execute = || {
         if request.operation == Operation::Copy
             && !request.verify
@@ -133,7 +203,12 @@ fn run() -> io::Result<()> {
     LazyLock::force(&PROGRESS);
     // This process handles one request. The handler only touches process-lifetime state.
     if unsafe { SetConsoleCtrlHandler(Some(interrupt), 1) } == 0 {
-        return Err(io::Error::last_os_error());
+        let e = io::Error::last_os_error();
+        if !cfg!(feature = "desktop")
+            || e.raw_os_error() != Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
+        {
+            return Err(e);
+        }
     }
     if !io::stderr().is_terminal() {
         return execute();
@@ -156,7 +231,29 @@ fn run() -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.is_empty() || args[0] == "gui" {
+        return match desktop(args.get(1..).unwrap_or_default()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    MB_ICONERROR, MB_OK, MessageBoxW,
+                };
+                let message: Vec<_> = error.to_string().encode_utf16().chain([0]).collect();
+                // Both strings are NUL-terminated and live until the message box closes.
+                unsafe {
+                    MessageBoxW(
+                        std::ptr::null_mut(),
+                        message.as_ptr(),
+                        windows_sys::core::w!("Blink Copy"),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(
@@ -170,5 +267,34 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shell_placeholder_or_current_drive_is_not_a_destination() {
+        for invalid in [r"%V\.", r"\.", r"test", r"D:relative", ""] {
+            assert!(shell_path(invalid.as_ref()).is_err());
+        }
+        for valid in [r"D:\.", r"E:\한글 자료", r"\\server\share\folder"] {
+            assert!(shell_path(valid.as_ref()).is_ok());
+        }
+    }
+    #[test]
+    fn destructive_policies_require_an_explicit_unambiguous_option() {
+        let call = |params: &[&str]| {
+            parse(
+                &params
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(call(&["move", "--overwrite", "--skip", "a", "dest"]).is_err());
+        assert_eq!(call(&["move", "a", "dest"]).unwrap().policy, Policy::Refuse);
+        assert!(call(&["paste", "--overwrite", "extra", "dest"]).is_err());
+        assert!(call(&["copy", "--", "--overwrite", "dest"]).unwrap().policy == Policy::Refuse);
     }
 }
