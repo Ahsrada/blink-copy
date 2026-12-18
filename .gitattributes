@@ -1,0 +1,2 @@
+# Preserve upstream legal notices byte for byte, including line endings.
+docs/licenses/* -text -whitespace
