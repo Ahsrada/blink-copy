@@ -441,6 +441,8 @@ fn route(s: &Snapshot) -> String {
     format!("{from}   →   {}", short(&s.request.destination)).replace(['\r', '\n'], " ")
 }
 
+pub(super) const GRAPH_HEIGHT: i32 = 80;
+
 pub(super) fn job(
     ui: &mut impl Frame,
     s: &Snapshot,
@@ -491,9 +493,10 @@ pub(super) fn job(
     };
     // Keep the chart's native window text available to assistive technology.
     ui.text(Graph, &format!("{summary}\n{}\n{rate}", route(s)));
-    ui.place(Graph, 20, y, 408, 124);
+    ui.place(Graph, 20, y, 408, GRAPH_HEIGHT);
+    y += GRAPH_HEIGHT;
     ui.bar(Bar, pct);
-    ui.place(Bar, 20, y + 132, 408, 8);
+    ui.place(Bar, 20, y + 8, 408, 8);
     let count = if s.totals_known {
         format!(
             "{} / {}개 완료  ·  {} / {}",
@@ -516,7 +519,7 @@ pub(super) fn job(
         )
     };
     ui.text(Count, &count);
-    ui.place(Count, 20, y + 150, 293, 24);
+    ui.place(Count, 20, y + 26, 293, 24);
     let duration = if done {
         format!("경과 {}", time(s.elapsed))
     } else {
@@ -525,8 +528,8 @@ pub(super) fn job(
             .unwrap_or_default()
     };
     ui.text(DurationLabel, &duration);
-    ui.place(DurationLabel, 316, y + 150, 112, 24);
-    let mut top = y + 180;
+    ui.place(DurationLabel, 316, y + 26, 112, 24);
+    let mut top = y + 56;
     if s.failed > 0 || s.skipped > 0 {
         ui.text(
             Results,

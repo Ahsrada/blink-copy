@@ -62,6 +62,7 @@ impl Frame for Layout {
     }
     fn end(&mut self, height: i32) -> io::Result<()> {
         if let Some([x, y, w, h]) = self.rect(Graph) {
+            assert_eq!(h, scale(80, self.dpi));
             let [left, top, width, bar_height] = self.rect(Bar).unwrap();
             assert_eq!((left, width), (x, w));
             assert!((top - y - h - scale(8, self.dpi)).abs() <= 1);

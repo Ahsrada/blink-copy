@@ -292,7 +292,7 @@ impl Driver {
             "graph_xywh_px":rect(&graph),"bar_painted":bar_painted,"graph_painted":graph_painted,
             "details_xywh_px":rect(&details),"pause_xywh_px":rect(&pause),
         }));
-        if !(447..=449).contains(&width) || !(228..=250).contains(&height) {
+        if !(447..=449).contains(&width) || !(195..=197).contains(&height) {
             return Err(format!("진행창 크기 불일치  96 DPI 기준 {width}×{height}").into());
         }
         let near_size = |r: &RECT, w: i32, h: i32| {
@@ -304,7 +304,7 @@ impl Driver {
             || bar.left != graph.left
             || bar.right != graph.right
             || !near_size(&bar, 408, 8)
-            || !near_size(&graph, 408, 124)
+            || !near_size(&graph, 408, 80)
         {
             return Err("진행 막대와 그래프의 위치 또는 크기가 맞지 않습니다.".into());
         }

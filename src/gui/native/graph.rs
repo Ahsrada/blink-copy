@@ -2,6 +2,9 @@
 //! never the borrowed DC or a reference to the queue.
 use super::*;
 use history::Sample;
+use view::GRAPH_HEIGHT;
+
+const PLOT_TOP: i32 = 38;
 
 struct Plot {
     samples: Vec<Sample>,
@@ -112,7 +115,7 @@ fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<Stat
     let title = parts.next().unwrap_or_default();
     let route = parts.next().unwrap_or_default();
     let speed = parts.next().unwrap_or_default();
-    let [body, heading, label, _] = paint::FONTS.get();
+    let [heading, body, detail, _] = paint::FONTS.get();
     let rect = |x, y, right, bottom| RECT {
         left: scale(x, dpi),
         top: scale(y, dpi),
@@ -121,11 +124,17 @@ fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<Stat
     };
     unsafe {
         SelectObject(dc, heading);
-        paint::text(dc, rect(13, 5, 231, 33), title, colors.text, DT_LEFT);
-        SelectObject(dc, label);
-        paint::text(dc, rect(231, 5, 395, 33), speed, colors.highlight, DT_RIGHT);
+        paint::text(dc, rect(10, 2, 231, 22), title, colors.text, DT_LEFT);
         SelectObject(dc, body);
-        paint::text(dc, rect(13, 33, 395, 53), route, colors.muted, DT_LEFT);
+        paint::text(dc, rect(231, 2, 398, 22), speed, colors.highlight, DT_RIGHT);
+        SelectObject(dc, detail);
+        paint::text(
+            dc,
+            rect(10, 22, 398, PLOT_TOP),
+            route,
+            colors.muted,
+            DT_LEFT,
+        );
     }
     if let Some(status) = empty {
         let note = match status {
@@ -136,7 +145,7 @@ fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<Stat
         };
         paint::text(
             dc,
-            rect(13, 54, 395, 124),
+            rect(10, PLOT_TOP, 398, GRAPH_HEIGHT),
             &note.encode_utf16().collect::<Vec<_>>(),
             colors.muted,
             DT_CENTER,
@@ -187,9 +196,11 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
         return;
     }
 
-    let scale = (height as f32 / 124.).min(width as f32 / 408.).max(0.5);
+    let scale = (height as f32 / GRAPH_HEIGHT as f32)
+        .min(width as f32 / 408.)
+        .max(0.5);
     // Even a peak or a change of scale must leave both text rows legible.
-    let ceiling = height as f32 * (54. / 124.);
+    let ceiling = height as f32 * PLOT_TOP as f32 / GRAPH_HEIGHT as f32;
     let inset = 4.5 * scale;
     let bottom = height as f32 - 1. - inset;
     let peak = samples.iter().map(|p| p.speed).fold(0., f64::max);
@@ -231,7 +242,7 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
             let pixel = &mut pixels[y * width + end.0 as usize];
             *pixel = mix(*pixel, ink, 0.45);
         }
-        stroke(pixels, width, end, end, 3. * scale, ink);
+        stroke(pixels, width, end, end, 2.5 * scale, ink);
     }
 }
 
@@ -283,7 +294,7 @@ mod tests {
         assert!(update(&data, Status::Running, 500));
         assert!(!update(&data, Status::Running, 500));
         for colors in [LIGHT, DARK] {
-            for (width, height) in [(408, 124), (510, 155), (612, 186), (816, 248)] {
+            for (width, height) in [(408, 80), (510, 100), (612, 120), (816, 160)] {
                 let mut grid = vec![0; width * height];
                 paint(&mut grid, width, &[], 0, colors);
                 let mut plot = grid.clone();
@@ -300,10 +311,8 @@ mod tests {
                         .max()
                         .unwrap();
                     assert!(last.abs_diff(edge) <= radius);
-                    assert_eq!(
-                        &plot[..width * height * 54 / 124],
-                        &grid[..width * height * 54 / 124]
-                    );
+                    let header = width * (height * PLOT_TOP as usize / GRAPH_HEIGHT as usize);
+                    assert_eq!(&plot[..header], &grid[..header]);
                     if pos < 1000 {
                         assert_ne!(
                             plot[(height - 2) * width + edge],

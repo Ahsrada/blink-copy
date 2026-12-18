@@ -746,7 +746,8 @@ impl Window {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
         if self.dpi != dpi {
             let fonts = Fonts::new(dpi)?;
-            paint::FONTS.set([fonts.0, fonts.1, fonts.2, fonts.3]);
+            // Owner-drawn controls use the compact title, body, detail and icon fonts.
+            paint::FONTS.set([fonts.2, fonts.0, fonts.4, fonts.3]);
             for &(id, kind, _) in CONTROLS {
                 if kind == Kind::Menu {
                     continue;
