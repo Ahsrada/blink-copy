@@ -25,7 +25,21 @@ type Streams = BTreeMap<OsString, u64>;
 
 #[must_use = "Keep verified stream handles alive until source disposition completes"]
 pub(crate) struct VerifiedStreams {
+    streams: Streams,
     _handles: Vec<(File, File)>,
+}
+
+impl VerifiedStreams {
+    // Sharing protects open streams but cannot prevent a new name appearing.
+    pub(crate) fn recheck(&self, source: &Path, target: &Path) -> io::Result<()> {
+        if self.streams != list(target, false)? || self.streams != list(source, false)? {
+            return Err(mismatch(
+                "검증 중 데이터 스트림 구성이 변경되었습니다.",
+                source,
+            ));
+        }
+        Ok(())
+    }
 }
 
 struct Search(HANDLE);
@@ -248,16 +262,13 @@ pub(crate) fn verify_file(
             return Err(mismatch("검증 중 스트림 크기가 변경되었습니다.", &path));
         }
     }
-    // Re-enumerate after the last possible pause. Sharing protects the streams
-    // we opened but does not prevent creation of a previously unseen name.
+    let verified = VerifiedStreams {
+        streams,
+        _handles: handles,
+    };
     check()?;
-    if streams != list(target, false)? || streams != list(source, false)? {
-        return Err(mismatch(
-            "검증 중 데이터 스트림 구성이 변경되었습니다.",
-            source,
-        ));
-    }
-    Ok(VerifiedStreams { _handles: handles })
+    verified.recheck(source, target)?;
+    Ok(verified)
 }
 
 #[cfg(test)]

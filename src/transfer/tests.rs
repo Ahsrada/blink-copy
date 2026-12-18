@@ -1,5 +1,14 @@
 use super::*;
-use std::hash::{BuildHasher, RandomState};
+use std::{
+    cell::Cell,
+    hash::{BuildHasher, RandomState},
+    sync::mpsc,
+};
+
+thread_local! {
+    pub(super) static PREPARED: Cell<usize> = const { Cell::new(0) };
+    pub(super) static PAUSE_AFTER_VERIFY: Cell<bool> = const { Cell::new(false) };
+}
 
 struct Temp(PathBuf);
 impl Temp {
@@ -178,6 +187,125 @@ fn cancellation_after_publication_keeps_only_the_committed_event() {
     assert_eq!(result.unwrap_err().kind(), ErrorKind::Interrupted);
     assert_eq!(events, 1);
     assert_eq!(fs::read_dir(req.destination).unwrap().count(), 1);
+}
+
+#[test]
+fn cancellation_after_the_final_publication_preserves_success() {
+    for operation in [Operation::Copy, Operation::Move] {
+        let dir = Temp::new();
+        let mut req = dir.request();
+        req.sources.truncate(1);
+        req.operation = operation;
+        req.policy = Policy::Overwrite;
+        let state = Progress::default();
+        state.enable_tracking();
+        run_checked(&req, &state, None, None, |_| panic!(), |_| state.cancel()).unwrap();
+        assert!(state.cancelled.load(Relaxed));
+        assert_eq!(state.files.load(Relaxed), 1);
+        assert_eq!(state.byte_counts(), (6, 0));
+        assert_eq!(state.current_file(), None);
+        assert_eq!(req.sources[0].exists(), operation == Operation::Copy);
+        assert_eq!(fs::read(req.destination.join("a")).unwrap(), b"source");
+    }
+}
+
+#[test]
+fn recheck_unshown_collisions_before_applying_an_answer() {
+    struct Pending {
+        first: Decision,
+        remove: PathBuf,
+        reply: Cell<Option<mpsc::Sender<Decision>>>,
+    }
+    impl Resolver for Pending {
+        fn ask(&mut self, c: &Conflict) -> io::Result<Reply> {
+            assert!(c.target.ends_with("a"));
+            let (tx, rx) = mpsc::channel();
+            self.reply.set(Some(tx));
+            Ok(Reply::Pending(rx))
+        }
+        fn idle(&self) {
+            // The second target is waiting, with no replacement guards opened.
+            assert_eq!(PREPARED.get(), 1);
+            fs::rename(&self.remove, self.remove.with_extension("old")).unwrap();
+            self.reply.take().unwrap().send(self.first).unwrap();
+        }
+    }
+    for (name, action, all) in [
+        ("b", Policy::Skip, false),
+        ("b", Policy::Skip, true),
+        ("b", Policy::KeepBoth, true),
+        ("b", Policy::Overwrite, true),
+        ("a", Policy::Overwrite, false),
+    ] {
+        PREPARED.set(0);
+        let dir = Temp::new();
+        let req = dir.request();
+        let pending = Pending {
+            first: Decision { action, all },
+            remove: req.destination.join(name),
+            reply: Cell::default(),
+        };
+        let result = run_resolved(&req, &Progress::default(), None, None, pending, |_| {});
+        if name == "b" {
+            result.unwrap();
+            assert_eq!(fs::read(req.destination.join("b")).unwrap(), b"source");
+            assert!(!req.destination.join("b (2)").exists());
+        } else {
+            // A displayed approval must never be transferred to another entry.
+            assert!(result.is_err());
+            assert!(!req.destination.join("a").exists());
+        }
+        assert_eq!(
+            fs::read(req.destination.join(format!("{name}.old"))).unwrap(),
+            b"unrelated"
+        );
+    }
+}
+
+#[test]
+fn pause_after_verification_cannot_publish_a_copy_missing_new_streams() {
+    use std::time::{Duration, Instant};
+    let dir = Temp::new();
+    let mut req = dir.request();
+    req.sources.truncate(1);
+    req.policy = Policy::Overwrite;
+    let state = Progress::default();
+    state.enable_tracking();
+    let ads = dir.0.join("./a:late");
+    std::thread::scope(|scope| {
+        let job = scope.spawn(|| {
+            PAUSE_AFTER_VERIFY.set(true);
+            run(&req, &state, |_| panic!())
+        });
+        let start = Instant::now();
+        while !state.is_paused() && start.elapsed() < Duration::from_secs(5) && !job.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if !state.is_paused() {
+            state.cancel();
+            panic!("Expected to pause before publication");
+        }
+        let current = state.current_file();
+        let counts = state.byte_counts();
+        let written = fs::write(&ads, b"later");
+        state.set_paused(false);
+        assert_eq!(counts, (0, 6));
+        assert_eq!(
+            current,
+            Some((fs::canonicalize(&req.sources[0]).unwrap(), 6, 6))
+        );
+        written.unwrap();
+        assert_eq!(
+            job.join().unwrap().unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+    });
+    assert_eq!(state.byte_counts(), (0, 0));
+    assert_eq!(state.current_file(), None);
+    assert_eq!(state.files.load(Relaxed), 0);
+    assert_eq!(fs::read(ads).unwrap(), b"later");
+    assert_eq!(fs::read(req.destination.join("a")).unwrap(), b"unrelated");
+    assert_eq!(fs::read_dir(&req.destination).unwrap().count(), 2);
 }
 
 #[test]
@@ -406,13 +534,13 @@ fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
     let process = |job: &mut Job<'_, _>, name: &str| {
         let path = copy::checked_root(&dir.0.join(name)).unwrap();
         let (id, meta) = inspect(&path).unwrap();
-        job.transfer_root(&Root {
+        job.transfer(&[Root {
             path,
             source: Selected::new(id, &meta),
             target: target_stamp(&target.join("a")).unwrap(),
             files: 1,
             bytes: meta.len(),
-        })
+        }])
     };
     process(&mut job, "a").unwrap();
     assert_eq!(
@@ -494,7 +622,7 @@ fn delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams() {
         fs::write(&ads, b"extra").unwrap();
         let state = Progress::default();
         let source_id = win32::file_id(&src).unwrap();
-        let target_id = staged::publish_copy(&src, &target, None, &state, true, true).unwrap();
+        let target_id = staged::publish_copy(&src, &target, None, &state, true, true, 5).unwrap();
         let removal = staged::Removal::new(&src, source_id, &target, target_id, false);
         match cause {
             "cancel" => state.cancel(),
@@ -537,5 +665,99 @@ fn unexpected_child_or_directory_stream_prevents_source_removal() {
         fs::write(dir.0.join(extra), b"private").unwrap();
         item.finish(&Progress::default()).unwrap_err();
         assert_eq!(fs::read(dir.0.join(extra)).unwrap(), b"private");
+    }
+}
+
+#[test]
+fn native_file_names_remain_distinct_in_a_multi_selection() {
+    use std::os::windows::ffi::OsStringExt;
+    let dir = Temp::new();
+    let names = [0xd800, 0xd801].map(|c| dir.0.join(OsString::from_wide(&[0x61, c])));
+    for (i, path) in names.iter().enumerate() {
+        fs::write(path, [i as u8]).unwrap();
+    }
+    for verify in [false, true] {
+        let dest = dir.0.join(format!("dest-{verify}"));
+        fs::create_dir(&dest).unwrap();
+        let state = Progress::default();
+        if verify {
+            let req = Request {
+                sources: names.to_vec(),
+                destination: dest.clone(),
+                operation: Operation::Copy,
+                policy: Policy::Refuse,
+                verify,
+            };
+            run(&req, &state, |_| unreachable!()).unwrap();
+        } else {
+            copy::copy(&names, &dest, &state).unwrap();
+        }
+        for (i, path) in names.iter().enumerate() {
+            assert_eq!(
+                fs::read(dest.join(path.file_name().unwrap())).unwrap(),
+                [i as u8]
+            );
+        }
+    }
+    assert!(copy::Name::of("À.txt".as_ref()) == copy::Name::of("à.TXT".as_ref()));
+}
+
+#[test]
+fn a_late_collision_in_a_selection_drains_workers_then_resumes_the_resolver() {
+    let dir = Temp::new();
+    let sources = (0..32)
+        .map(|i| dir.0.join(format!("{i}.bin")))
+        .collect::<Vec<_>>();
+    for (i, path) in sources.iter().enumerate() {
+        fs::write(path, [i as u8]).unwrap();
+    }
+    let req = Request {
+        sources,
+        destination: dir.0.join("dest"),
+        operation: Operation::Copy,
+        policy: Policy::Ask,
+        verify: false,
+    };
+    let state = Progress::default();
+    let destination = copy::Destination::open(&req.destination).unwrap();
+    let roots = plan(&req, &destination.path, &state, None).unwrap();
+    fs::write(req.destination.join("20.bin"), b"existing").unwrap();
+    let mut events = HashSet::new();
+    let mut job = Job {
+        req: &req,
+        state: &state,
+        policy: req.policy,
+        destination: &destination,
+        changed: &mut |change| {
+            let Change::Published { target, .. } = change else {
+                unreachable!()
+            };
+            assert!(target.exists());
+            assert!(events.insert(target.to_owned()));
+        },
+        ask: |c: &Conflict| {
+            assert!(c.target.ends_with("20.bin"));
+            assert_eq!(state.files.load(Relaxed), 20);
+            Ok(Decision {
+                action: Policy::Skip,
+                all: false,
+            })
+        },
+        pending: Vec::new(),
+        published: HashSet::new(),
+    };
+    let submitted = job.batch(&roots).unwrap();
+    assert_eq!(submitted, 20);
+    job.transfer(&roots[submitted..]).unwrap();
+    assert_eq!(state.byte_counts(), (31, 0));
+    assert_eq!(state.skipped.load(Relaxed), 1);
+    assert_eq!(events.len(), 31);
+    for i in 0..32 {
+        let data = fs::read(req.destination.join(format!("{i}.bin"))).unwrap();
+        if i == 20 {
+            assert_eq!(data, b"existing");
+        } else {
+            assert_eq!(data, [i]);
+        }
     }
 }

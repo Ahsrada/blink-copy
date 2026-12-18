@@ -52,6 +52,31 @@ fn flush_for_move(file: File, path: &Path, id: &FileId) -> io::Result<File> {
     Ok(guard)
 }
 
+fn verified(source: &Path, target: &Path, state: &Progress) -> io::Result<verify::VerifiedStreams> {
+    state
+        .verifying
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let result = verify::verify_file(source, target, || state.check());
+    state
+        .verifying
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let streams = result?;
+    #[cfg(test)]
+    if super::tests::PAUSE_AFTER_VERIFY.take() {
+        state.set_paused(true);
+    }
+    // A pause can start during the final enumeration. No unchecked wait
+    // may separate stream validation from publication or source deletion.
+    while state.is_paused() {
+        state.check()?;
+        streams.recheck(source, target)?;
+    }
+    if state.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(ErrorKind::Interrupted.into());
+    }
+    Ok(streams)
+}
+
 pub(super) fn publish_copy(
     source: &Path,
     target: &Path,
@@ -59,24 +84,25 @@ pub(super) fn publish_copy(
     state: &Progress,
     verify: bool,
     moving: bool,
+    bytes: u64,
 ) -> io::Result<FileId> {
     let nonce = RandomState::new().hash_one(source);
     let path = target.with_file_name(format!(".blink-{nonce:016x}.part"));
     state.check()?;
     // Reopen the completed stage with read-sharing only after CopyFile2
     // releases its write access, so another read can check every stream.
-    let mut file = win32::copy_new(source, &path, state, false)?;
+    let (mut file, pending) = win32::copy_pending(source, &path, state, false, bytes)?;
     let id = win32::handle_id(&file).map_err(|e| cleanup(&file, &path, e))?;
     if moving {
         file = flush_for_move(file, &path, &id)?;
     }
     let result = (|| {
         let _verified = if verify {
-            Some(verify::verify_file(source, &path, || state.check())?)
+            Some(verified(source, &path, state)?)
         } else {
+            state.check()?;
             None
         };
-        state.check()?;
         fsops::publish_guarded(&file, target, approved)
     })();
     if let Err(error) = result {
@@ -89,6 +115,7 @@ pub(super) fn publish_copy(
         }
         return Err(cleanup(&file, &path, error));
     }
+    pending.commit();
     Ok(id)
 }
 
@@ -132,19 +159,8 @@ impl Removal {
 
     fn remove(&self, state: &Progress) -> io::Result<()> {
         state.check()?;
-        // No directory traversal handle from the copy pass survives here.
-        // Pin parents again before revalidating either pathname.
-        let mut parents = Vec::new();
-        for path in [&self.source, &self.target] {
-            let ancestors: Vec<_> = path
-                .ancestors()
-                .skip(1)
-                .filter(|p| p.parent().is_some())
-                .collect();
-            for dir in ancestors.into_iter().rev() {
-                parents.push(copy::pin_destination(dir)?);
-            }
-        }
+        let _parents =
+            super::pin_parents([self.source.parent().unwrap(), self.target.parent().unwrap()])?;
         let (target, meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
         if win32::handle_id(&target)? != self.target_id || meta.is_dir() != self.dir {
             return Err(issue(
@@ -160,7 +176,7 @@ impl Removal {
             verify::ensure_plain_directory(&self.source)?;
             fsops::delete_verified(&source)
         } else {
-            let _streams = verify::verify_file(&self.source, &self.target, || state.check())?;
+            let _streams = verified(&self.source, &self.target, state)?;
             fsops::delete_verified(&source)
         }
     }

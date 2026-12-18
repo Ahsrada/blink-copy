@@ -225,15 +225,13 @@ fn main() -> Result<()> {
     }
     let plan = cases(&group, filter.as_deref(), round)?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    let bin = target.join(if baseline { "bench-e8cd6c4" } else { "release" });
     check_dir(&target)?;
-    check_dir(&bin)?;
-    let tools = Tools::locate(&bin)?;
+    let tools = Tools::locate(baseline.then(|| target.join("bench-e8cd6c4")))?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let csv = target.join(format!("matrix-{group}-{stamp}.csv"));
-    let mut log = File::create_new(&csv)?;
+    let mut log = tools.blink.create_log(&csv)?;
     writeln!(log, "{HEADER}")?;
-    println!("{} pairs, {}, {}", plan.len(), bin.display(), csv.display());
+    println!("{} pairs, {}", plan.len(), csv.display());
     let mut timings = BTreeMap::<_, Vec<f64>>::new();
     for case in plan {
         for row in measure(&tools, case, stamp, &mut log)? {

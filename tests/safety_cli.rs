@@ -51,8 +51,26 @@ impl Drop for Fixture {
     }
 }
 
+fn cli() -> Command {
+    // A staged test executable must not use Cargo's build-machine path.
+    const GUEST_EXE: &str = r"C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe";
+    if let Some(exe) = std::env::var_os("BLINK_SANDBOX_EXE") {
+        assert_eq!(exe, GUEST_EXE);
+        assert_eq!(
+            std::env::var("USERNAME").as_deref(),
+            Ok("WDAGUtilityAccount")
+        );
+        assert_eq!(
+            std::env::var("USERPROFILE").as_deref(),
+            Ok(r"C:\Users\WDAGUtilityAccount")
+        );
+        return Command::new(GUEST_EXE);
+    }
+    Command::new(env!("CARGO_BIN_EXE_blink-copy"))
+}
+
 fn command(source: &Path, dest: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blink-copy"));
+    let mut command = cli();
     command.arg("copy").arg(source).arg(dest);
     command
 }
@@ -161,6 +179,19 @@ fn refuses_file_and_directory_symlinks_including_ancestors() -> io::Result<()> {
     copy(&source, &dest, 1)?;
     if dest.join("input").try_exists()? {
         assert_eq!(fs::read_dir(dest.join("input"))?.count(), 0);
+    }
+    let incoming = fixture.0.join("link");
+    fs::write(&incoming, b"incoming")?;
+    for operation in ["copy", "move"] {
+        let result = cli()
+            .args([operation, "--overwrite"])
+            .arg(&incoming)
+            .arg(&source)
+            .output()?;
+        assert_eq!(result.status.code(), Some(1), "{operation} --overwrite");
+        assert_eq!(fs::read(&incoming)?, b"incoming");
+        assert!(link.symlink_metadata()?.is_symlink());
+        assert_eq!(fs::read(&link)?, b"untouched");
     }
     assert_eq!(fs::read(file)?, b"untouched");
     Ok(())
@@ -296,5 +327,35 @@ fn racing_destination_survives_and_active_source_stays_pinned() -> io::Result<()
         File::options().write(true).open(source)?;
     }
     assert_eq!(fs::read_dir(dest)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Windows symbolic link creation privileges or Developer Mode"]
+fn symlink_created_during_copy_is_neither_followed_nor_replaced() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let dest = fixture.dir("dest")?;
+    let source = fixture.0.join("data");
+    let referent = fixture.0.join("protected");
+    let target = dest.join("data");
+    fs::write(&source, b"incoming")?;
+    fs::write(stream(&source), b"original stream")?;
+    fs::write(&referent, b"protected")?;
+    fs::write(stream(&referent), b"protected stream")?;
+
+    let (pause, mut child) = pause_on_stream(&source, &dest)?;
+    let conflict = symlink_file(&referent, &target);
+    drop(pause);
+    let status = child.wait()?;
+    conflict?;
+
+    assert_eq!(status.code(), Some(1));
+    assert!(target.symlink_metadata()?.is_symlink());
+    assert_eq!(fs::read(&target)?, b"protected");
+    assert_eq!(fs::read(&referent)?, b"protected");
+    assert_eq!(fs::read(stream(&referent))?, b"protected stream");
+    assert_eq!(fs::read(&source)?, b"incoming");
+    assert_eq!(fs::read(stream(&source))?, b"original stream");
+    assert_eq!(fs::read_dir(dest)?.count(), 1);
     Ok(())
 }

@@ -3,13 +3,12 @@
 use std::{
     ffi::{OsString, c_void},
     fs::File,
-    mem::offset_of,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::AsRawHandle,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     slice,
     time::{Duration, Instant},
 };
@@ -32,16 +31,16 @@ use windows_sys::{
         },
         UI::Shell::{
             CFSTR_FILENAMEMAPA, CFSTR_FILENAMEMAPW, CFSTR_PREFERREDDROPEFFECT, CFSTR_SHELLIDLIST,
-            CFSTR_UNTRUSTEDDRAGDROP, Common::ITEMIDLIST, DROPFILES, GPFIDL_DEFAULT,
-            SHGetPathFromIDListEx,
+            CFSTR_UNTRUSTEDDRAGDROP, Common::ITEMIDLIST, GPFIDL_DEFAULT, SHGetPathFromIDListEx,
         },
     },
     core::{HRESULT, IUnknown_Vtbl, PCWSTR},
 };
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+#[path = "../shell/dropfiles.rs"]
+mod dropfiles;
+use dropfiles::{MAX_BYTES, MAX_PATH_UNITS, dword};
 const MAX_FILES: usize = 10_000;
-const MAX_PATH_UNITS: usize = 32_767;
 const SELECTION_BUDGET: Duration = Duration::from_millis(200);
 type Ptr = *mut c_void;
 
@@ -131,10 +130,6 @@ impl Data {
         // releasing the medium, including on an early exit.
         Some(unsafe { slice::from_raw_parts(ptr.cast::<u8>(), len) }.to_vec())
     }
-}
-
-fn dword(data: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(*data.get(offset..)?.first_chunk()?))
 }
 
 // A Shell IDList Array (CIDA) contains one absolute parent followed by
@@ -240,32 +235,7 @@ impl Effects {
 }
 
 fn paths(data: &[u8]) -> Option<Vec<PathBuf>> {
-    let offset = dword(data, offset_of!(DROPFILES, pFiles))? as usize;
-    if data.len() > MAX_BYTES
-        || offset < size_of::<DROPFILES>()
-        || !offset.is_multiple_of(2)
-        || dword(data, offset_of!(DROPFILES, fWide))? == 0
-    {
-        return None;
-    }
-    let mut files = Vec::new();
-    let mut path = Vec::new();
-    for pair in data.get(offset..)?.as_chunks::<2>().0 {
-        match u16::from_le_bytes(*pair) {
-            // Double NUL ends the list. GlobalSize can include padding.
-            0 if path.is_empty() => return (!files.is_empty()).then_some(files),
-            0 => {
-                if files.len() == MAX_FILES {
-                    return None;
-                }
-                files.push(PathBuf::from(OsString::from_wide(&path)));
-                path.clear();
-            }
-            _ if path.len() == MAX_PATH_UNITS => return None,
-            unit => path.push(unit),
-        }
-    }
-    None
+    dropfiles::decode(data, MAX_FILES).ok()
 }
 
 fn drive(path: &Path) -> Option<u8> {
@@ -290,7 +260,12 @@ fn drive(path: &Path) -> Option<u8> {
     Some(letter.to_ascii_uppercase())
 }
 
-fn ordinary(path: &Path, drives: &mut u32) -> Option<bool> {
+fn ordinary(
+    path: &Path,
+    drives: &mut u32,
+    previous: Option<&Path>,
+    start: Instant,
+) -> Option<bool> {
     let letter = drive(path)?;
     let bit = 1 << (letter - b'A');
     if *drives & bit == 0 {
@@ -302,6 +277,26 @@ fn ordinary(path: &Path, drives: &mut u32) -> Option<bool> {
             return None;
         }
         *drives |= bit;
+    }
+    // Check root to leaf before any lookup can follow a junction. Adjacent
+    // items from one Explorer folder share the same parent check.
+    if let Some(parent) = path.parent()
+        && Some(parent) != previous
+    {
+        let mut folder = PathBuf::new();
+        for part in parent.components() {
+            folder.push(part);
+            if !matches!(part, Component::Prefix(_)) && !directory(&folder, start)? {
+                return None;
+            }
+        }
+    }
+    directory(path, start)
+}
+
+fn directory(path: &Path, start: Instant) -> Option<bool> {
+    if start.elapsed() > SELECTION_BUDGET {
+        return None;
     }
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let attr = unsafe { GetFileAttributesW(wide.as_ptr()) };
@@ -319,7 +314,7 @@ fn ordinary(path: &Path, drives: &mut u32) -> Option<bool> {
     Some(attr & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
-// Follow directory mount points and SUBST aliases. Compare the same volume
+// Account for SUBST aliases. Compare the same volume
 // serial as the transfer engine; equal or unavailable IDs stay with Explorer.
 fn volume(directory: &Path) -> Option<u32> {
     let dir = File::options()
@@ -349,7 +344,7 @@ fn cross_volume_move(
     let Some(target) = lookup(dest) else {
         return false;
     };
-    // ordinary() excludes reparse points at the leaf. A regular selection
+    // ordinary() excludes reparse points. A regular selection
     // from one folder therefore needs just one source directory lookup.
     let mut previous = None;
     for source in sources {
@@ -374,6 +369,16 @@ pub(super) unsafe fn extract(
     folder: *const ITEMIDLIST,
     data: Ptr,
 ) -> Option<(Vec<PathBuf>, PathBuf, Effects)> {
+    // Include shell format negotiation, HDROP decoding and destination checks.
+    // A slow external call cannot be interrupted. Check again before handoff.
+    unsafe { extract_since(folder, data, Instant::now()) }
+}
+
+unsafe fn extract_since(
+    folder: *const ITEMIDLIST,
+    data: Ptr,
+    start: Instant,
+) -> Option<(Vec<PathBuf>, PathBuf, Effects)> {
     if folder.is_null() || data.is_null() {
         return None;
     }
@@ -392,7 +397,7 @@ pub(super) unsafe fn extract(
     let len = buffer.iter().position(|u| *u == 0)?;
     let dest = PathBuf::from(OsString::from_wide(&buffer[..len]));
     let mut drives = 0;
-    if !ordinary(&dest, &mut drives)? {
+    if !ordinary(&dest, &mut drives, None, start)? {
         return None;
     }
     let object = Data(data);
@@ -414,17 +419,16 @@ pub(super) unsafe fn extract(
     let shell_items = object.offered(CFSTR_SHELLIDLIST)?;
     let mut effects = Effects::from_preference(effect, shell_items.is_some())?;
     let sources = paths(&object.read(CF_HDROP, MAX_BYTES)?)?;
-    let start = Instant::now();
+    let mut previous = None;
     for src in &sources {
+        let parent = src.parent()?;
         if start.elapsed() > SELECTION_BUDGET
-            || src
-                .parent()?
-                .as_os_str()
-                .eq_ignore_ascii_case(dest.as_os_str())
-            || (ordinary(src, &mut drives)? && dest.starts_with(src))
+            || parent.as_os_str().eq_ignore_ascii_case(dest.as_os_str())
+            || (ordinary(src, &mut drives, previous, start)? && dest.starts_with(src))
         {
             return None;
         }
+        previous = Some(parent);
     }
     if effects.accepts(true) {
         matching_selection(&object.read(shell_items?, MAX_BYTES)?, &sources, start)?;
@@ -434,12 +438,14 @@ pub(super) unsafe fn extract(
             effects = effects.without_move()?;
         }
     }
-    Some((sources, dest, effects))
+    (start.elapsed() <= SELECTION_BUDGET).then_some((sources, dest, effects))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::offset_of;
+    use windows_sys::Win32::UI::Shell::DROPFILES;
 
     #[test]
     fn removing_move_never_turns_a_cut_into_a_copy() {
@@ -520,7 +526,7 @@ mod tests {
         );
     }
 
-    fn shell_selection(dest: &Path) -> Effects {
+    fn shell_selection(dest: &Path, mixed_with: Option<&Path>) -> Option<Effects> {
         use std::ptr::null_mut;
         use windows_sys::{
             Win32::{
@@ -530,7 +536,7 @@ mod tests {
                 },
                 UI::Shell::{
                     BHID_DataObject, IUnknown_AtomicRelease, SHCreateItemFromParsingName,
-                    SHParseDisplayName,
+                    SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
                 },
             },
             core::GUID,
@@ -555,19 +561,52 @@ mod tests {
                 SHParseDisplayName(wide(dest).as_ptr(), null_mut(), &mut pidl, 0, null_mut()),
                 S_OK
             );
-            assert_eq!(
-                SHCreateItemFromParsingName(wide(&source).as_ptr(), null_mut(), &ITEM, &mut item),
-                S_OK
-            );
+            if let Some(extra) = mixed_with {
+                // IShellItemArray and IShellItem both expose BindToHandler
+                // immediately after IUnknown. Use actual absolute PIDLs from
+                // both drives without publishing anything to the clipboard.
+                let mut ids = [null_mut(); 2];
+                for (path, id) in [extra, &source].into_iter().zip(&mut ids) {
+                    assert_eq!(
+                        SHParseDisplayName(wide(path).as_ptr(), null_mut(), id, 0, null_mut()),
+                        S_OK
+                    );
+                }
+                let pointers = ids.map(|p| p.cast_const());
+                assert_eq!(
+                    SHCreateShellItemArrayFromIDLists(2, pointers.as_ptr(), &mut item),
+                    S_OK
+                );
+                for id in ids {
+                    CoTaskMemFree(id.cast());
+                }
+            } else {
+                assert_eq!(
+                    SHCreateItemFromParsingName(
+                        wide(&source).as_ptr(),
+                        null_mut(),
+                        &ITEM,
+                        &mut item
+                    ),
+                    S_OK
+                );
+            }
             let table = &**item.cast::<*const Item>();
             assert_eq!(
                 (table.bind)(item, null_mut(), &BHID_DataObject, &DATA, &mut data),
                 S_OK
             );
             let result = extract(pidl, data);
+            assert!(extract_since(pidl, data, Instant::now() - Duration::from_secs(1)).is_none());
             let object = Data(data);
             let id = object.offered(CFSTR_SHELLIDLIST).unwrap().unwrap();
             let cida = object.read(id, MAX_BYTES).unwrap();
+            if let Some(extra) = mixed_with {
+                let files = paths(&object.read(CF_HDROP, MAX_BYTES).unwrap()).unwrap();
+                assert_eq!(files, [extra.to_owned(), source.clone()]);
+                assert_eq!(dword(&cida, 0), Some(2));
+                assert!(!cross_volume_move(&files, dest, Instant::now(), volume));
+            }
             assert!(
                 matching_selection(&cida, &[root.join("Cargo.lock")], Instant::now()).is_none()
             );
@@ -577,10 +616,14 @@ mod tests {
             OleUninitialize();
             result
         };
-        let (files, folder, effects) = selection.unwrap();
-        assert_eq!(files, [source]);
+        let (files, folder, effects) = selection?;
+        if let Some(extra) = mixed_with {
+            assert_eq!(files, [extra.to_owned(), source]);
+        } else {
+            assert_eq!(files, [source]);
+        }
         assert_eq!(folder, dest);
-        effects
+        Some(effects)
     }
 
     #[test]
@@ -588,7 +631,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dest = root.join("src");
         assert_eq!(volume(&dest).unwrap(), volume(root).unwrap());
-        let effects = shell_selection(&dest);
+        let effects = shell_selection(&dest, None).unwrap();
         assert!(effects.accepts(false));
         assert!(!effects.accepts(true));
     }
@@ -599,9 +642,11 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let dest = PathBuf::from(std::env::var_os("BLINK_TEST_DEST").unwrap());
         assert_ne!(volume(root).unwrap(), volume(&dest).unwrap());
-        let effects = shell_selection(&dest);
+        let effects = shell_selection(&dest, None).unwrap();
         assert!(effects.accepts(false));
         assert!(effects.accepts(true));
+        let mixed = shell_selection(&root.join("src"), Some(&dest));
+        assert!(mixed.is_none_or(|effects| !effects.accepts(true)));
     }
 
     fn block(names: &str) -> Vec<u8> {
@@ -636,6 +681,8 @@ mod tests {
         );
         assert!(paths(&block("D:\\one\0")).is_none());
         assert!(paths(&block("\0\0")).is_none());
+        let full = block(&format!("{}\0", "D:\\one\0".repeat(MAX_FILES)));
+        assert_eq!(paths(&full).unwrap().len(), MAX_FILES);
         assert!(paths(&block(&format!("{}\0", "D:\\one\0".repeat(MAX_FILES + 1)))).is_none());
         data[0] += 1;
         assert!(paths(&data).is_none());

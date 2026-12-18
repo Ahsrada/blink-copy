@@ -1,7 +1,7 @@
 //! Probe the small-file NTFS path, including the final releases of both handles.
 use super::*;
 use crate::common::{Manifest, SMALL_COUNT};
-use copy::slots::Slots;
+use crate::slots::Slots;
 use std::sync::{Arc, mpsc};
 
 const SWEEP: &[(usize, usize)] = &[

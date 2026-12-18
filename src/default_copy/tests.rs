@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell::registration::CLSID;
 use crate::shell::tests::{Keys, Mock};
 
 const APP: &str = r"D:\유틸 📂\Blink Copy\blink-copy.exe";

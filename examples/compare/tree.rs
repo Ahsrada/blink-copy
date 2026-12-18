@@ -364,7 +364,7 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::tests::TempDir;
+    use crate::common::temp::TempDir;
 
     #[test]
     fn dataset_sizes_and_empty_directories_are_reproducible() {

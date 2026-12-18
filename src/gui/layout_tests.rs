@@ -99,6 +99,7 @@ fn sample() -> Snapshot {
         files: 2,
         bytes: 20,
         current_bytes: 10,
+        verifying: false,
         total_files: 8,
         total_bytes: 100,
         skipped: 1,
@@ -212,6 +213,11 @@ fn buttons_stay_in_bounds_and_still_between_files() -> io::Result<()> {
         assert!(ui.disabled.contains(&Replace));
         assert!(ui.rect(Cancel).is_none() && ui.rect(NewJob).is_none());
         assert!(ui.rect(Keep).is_some() && ui.rect(Skip).is_some() && ui.rect(All).is_some());
+        assert!(ui.rect(Graph).is_some() && ui.rect(Bar).is_some() && ui.rect(Count).is_some());
+        s.status = Status::Running;
+        header(&mut ui, Page::Jobs, true, true);
+        job(&mut ui, &s, false, std::slice::from_ref(&s))?;
+        assert!(ui.rect(Graph).is_some() && ui.rect(Replace).is_some());
         let c = &mut s.conflict.as_mut().unwrap().1;
         c.source_dir = false;
         c.protected = Some("이미 반영한 대상입니다.");

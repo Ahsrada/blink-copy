@@ -1,4 +1,4 @@
-//! Bound synchronous copy calls independently of the workers closing files.
+//! Experimental limits for the USB worker sweep only.
 use std::sync::{Condvar, Mutex};
 
 pub(crate) struct Slots {

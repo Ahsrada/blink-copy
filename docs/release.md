@@ -4,6 +4,18 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.1.3 탐색기 연동 안정화
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.3) · [Windows Sandbox 실행 기록](explorer-sandbox.md) · [데이터 보호 시험](safety.md) · [다중 선택 측정](benchmarks/selection-013.md)
+
+같은 이름의 항목을 확인하는 동안 다른 파일을 계속 처리한다. 검증 중 진행률을 유지하며, 검증 직후 일시정지한 경우 스트림 목록을 재확인한다. 마지막 반영 뒤의 취소와 정리 실패를 구분한다. 탐색기 연동은 상위 경로의 정션과 불완전한 등록을 감지하면 Windows에 작업을 맡긴다.
+
+디버그와 릴리스 전체 대상·기능 테스트가 각각 171건 통과했다. 실제 D·E 사이의 셸 선택 판정과 양방향 이동 등 3건을 별도로 확인했다. ZIP 파일 15개를 원본과 대조했다. EXE와 DLL의 SHA-256은 Sandbox 게스트가 실행한 파일과 일치한다. Windows 11, USB 재측정과 코드 서명은 이번 배포에 포함하지 않았다.
+
+- EXE SHA-256 `CE6EAA4ADE6829423B9FAE746B11A461B34256D4175E35223C99C5D4D370B5AF`
+- DLL SHA-256 `6BA9FB52F27A499B730CF3515D553881750B2132683BB0F096BE7AB0CB89D82C`
+- ZIP SHA-256 `AAC6AF24413EB0C111E9644F562F713B88528AA3AC1770228A9FBBC4E1F40E6C`
+
 ## 0.1.2 탐색기의 같은 볼륨 이동
 
 탐색기 연동에서 같은 볼륨의 이동은 Windows에 맡긴다. Blink Copy는 복사와 볼륨 간 이동을 처리한다. 여러 원본 중 하나라도 대상과 같은 볼륨이거나 판단이 불가능하면 탐색기가 전체 이동을 처리한다. [실행 취소 시험](benchmarks/explorer-undo.md)과 [탐색기 연동 범위](explorer-integration.md)에 근거와 제한을 기록했다.

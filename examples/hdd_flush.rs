@@ -23,17 +23,23 @@ mod copy {
 mod native {
     include!("../src/win32.rs");
 
-    pub(super) fn direct(
+    pub(super) fn direct<'a>(
         source: &Path,
         target: &Path,
-        state: &Progress,
+        state: &'a Progress,
         retain: bool,
-    ) -> io::Result<File> {
+        planned: u64,
+    ) -> io::Result<(File, Context<'a>)> {
         use windows_sys::Win32::Storage::FileSystem::COPY_FILE_NO_BUFFERING;
-        take_staged(
+        let (created, pending) = stage_with_options(
+            source,
             target,
-            stage_with_options(source, target, state, retain, COPY_FILE_NO_BUFFERING)?,
-        )
+            state,
+            retain,
+            planned,
+            COPY_FILE_NO_BUFFERING,
+        )?;
+        Ok((take_staged(target, created)?, pending))
     }
 }
 mod win32 {
@@ -43,16 +49,17 @@ mod win32 {
     };
     use super::{DIRECT, File, Ordering, Path, copy::Progress, io, native};
 
-    pub fn copy_new(
+    pub fn copy_pending<'a>(
         source: &Path,
         target: &Path,
-        state: &Progress,
+        state: &'a Progress,
         retain: bool,
-    ) -> io::Result<File> {
+        planned: u64,
+    ) -> io::Result<(File, native::Context<'a>)> {
         if DIRECT.load(Ordering::Relaxed) {
-            native::direct(source, target, state, retain)
+            native::direct(source, target, state, retain, planned)
         } else {
-            native::copy_new(source, target, state, retain)
+            native::copy_pending(source, target, state, retain, planned)
         }
     }
 }

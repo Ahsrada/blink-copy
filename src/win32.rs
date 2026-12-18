@@ -80,25 +80,42 @@ fn id_for_handle(handle: RawHandle) -> io::Result<FileId> {
     ))
 }
 
-struct Context<'a> {
+pub(crate) struct Context<'a> {
     state: &'a Progress,
     retain: bool,
+    planned: u64,
     created: OnceLock<io::Result<Created>>,
     transferred: AtomicU64,
     tracked: Option<crate::copy::progress::TrackedFile<'a>>,
 }
 
 impl Context<'_> {
+    pub(crate) fn commit(mut self) {
+        self.state
+            .commit(self.planned, std::mem::take(self.transferred.get_mut()));
+    }
+
     fn record(&self, total: u64, size: u64) {
-        // Total includes preceding streams. Only count each transferred byte once.
-        let previous = self.transferred.fetch_max(total, Relaxed);
-        if total > previous {
+        // Aggregate totals are based on metadata.len() (the unnamed
+        // stream). Keep full per-file progress for named streams too.
+        let counted = total.min(self.planned);
+        let previous = self.transferred.fetch_max(counted, Relaxed);
+        if counted > previous {
             self.state
                 .current_bytes
-                .fetch_add(total - previous, Relaxed);
+                .fetch_add(counted - previous, Relaxed);
         }
         if let Some(tracked) = &self.tracked {
             tracked.observe(total, size);
+        }
+    }
+}
+
+impl Drop for Context<'_> {
+    fn drop(&mut self) {
+        let pending = *self.transferred.get_mut();
+        if pending != 0 {
+            self.state.current_bytes.fetch_sub(pending, Relaxed);
         }
     }
 }
@@ -217,24 +234,40 @@ unsafe extern "system" fn progress(
     }
 }
 
-pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<File> {
-    take_staged(target, stage(source, target, state, retain)?)
-}
-
-fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<Created> {
-    stage_with_options(source, target, state, retain, 0)
-}
-
-fn stage_with_options(
+// Keep this file's bytes and active-file entry until publication or rollback.
+pub(crate) fn copy_pending<'a>(
     source: &Path,
     target: &Path,
-    state: &Progress,
+    state: &'a Progress,
     retain: bool,
+    planned: u64,
+) -> io::Result<(File, Context<'a>)> {
+    let (created, context) = stage_with_options(source, target, state, retain, planned, 0)?;
+    Ok((take_staged(target, created)?, context))
+}
+
+#[cfg(test)]
+pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<File> {
+    Ok(copy_pending(source, target, state, retain, u64::MAX)?.0)
+}
+
+#[cfg(test)]
+fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<Created> {
+    Ok(stage_with_options(source, target, state, retain, u64::MAX, 0)?.0)
+}
+
+fn stage_with_options<'a>(
+    source: &Path,
+    target: &Path,
+    state: &'a Progress,
+    retain: bool,
+    planned: u64,
     options: u32,
-) -> io::Result<Created> {
-    let context = Context {
+) -> io::Result<(Created, Context<'a>)> {
+    let mut context = Context {
         state,
         retain,
+        planned,
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
         tracked: state.track(source),
@@ -251,12 +284,7 @@ fn stage_with_options(
     let hr = unsafe { CopyFile2(from.as_ptr(), to.as_ptr(), &params) };
     #[cfg(test)]
     let hr = fault_tests::after_copy(hr, target, &context);
-    // Retire only this file's progress, including on cancellation and errors.
-    state
-        .current_bytes
-        .fetch_sub(context.transferred.into_inner(), Relaxed);
-    drop(context.tracked);
-    let created = context.created.into_inner().transpose()?;
+    let created = context.created.take().transpose()?;
     if hr < 0 {
         // Windows normally removes cancelled copies itself. Clean up remaining
         // fragments only if the callback proved ownership of this exact file.
@@ -272,7 +300,9 @@ fn stage_with_options(
         }
         return Err(copy_error(hr, state));
     }
-    created.ok_or_else(|| io::Error::other("임시 파일의 식별자를 확인할 수 없습니다."))
+    let created =
+        created.ok_or_else(|| io::Error::other("임시 파일의 식별자를 확인할 수 없습니다."))?;
+    Ok((created, context))
 }
 
 fn take_staged(target: &Path, created: Created) -> io::Result<File> {

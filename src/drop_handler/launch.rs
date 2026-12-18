@@ -1,7 +1,7 @@
 //! The shell passes a bounded, private memory mapping to the sibling EXE.
 //! No user path is interpreted as an option, script or named IPC endpoint.
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
@@ -12,23 +12,19 @@ use std::{
     process::{Command, Stdio},
     ptr::{null, null_mut},
 };
-use windows_sys::{
-    Win32::{
-        Foundation::{HMODULE, INVALID_HANDLE_VALUE},
-        System::{
-            LibraryLoader::{
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
-                GetModuleHandleExW,
-            },
-            Memory::{
-                CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
-            },
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW},
-            Threading::CREATE_NO_WINDOW,
+use windows_sys::Win32::{
+    Foundation::{HMODULE, INVALID_HANDLE_VALUE},
+    System::{
+        LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GetModuleFileNameW, GetModuleHandleExW,
         },
+        Memory::{
+            CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
+        },
+        Registry::HKEY_CURRENT_USER,
+        Threading::CREATE_NO_WINDOW,
     },
-    core::{PCWSTR, w},
 };
 
 fn filename(module: HMODULE) -> Option<PathBuf> {
@@ -37,29 +33,8 @@ fn filename(module: HMODULE) -> Option<PathBuf> {
     (n > 0 && n < buf.len()).then(|| PathBuf::from(OsString::from_wide(&buf[..n])))
 }
 
-fn registered_value(key: PCWSTR, name: PCWSTR, expected: &OsStr) -> Option<()> {
-    let mut buf = vec![0u16; 32768];
-    let mut bytes = (buf.len() * 2) as u32;
-    // SAFETY: callers supply static registry names or a null default value name.
-    if unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key,
-            name,
-            RRF_RT_REG_SZ,
-            null_mut(),
-            buf.as_mut_ptr().cast(),
-            &mut bytes,
-        )
-    } != 0
-    {
-        return None;
-    }
-    let value = buf.get(..(bytes / 2) as usize)?.strip_suffix(&[0])?;
-    expected
-        .eq_ignore_ascii_case(OsString::from_wide(value))
-        .then_some(())
-}
+#[path = "../shell/registration.rs"]
+mod registration;
 
 // Explorer can keep a handler loaded after unregistration. Recheck registration
 // both before offering the verb and before launching. Never launch a registry path.
@@ -84,22 +59,14 @@ pub(super) fn registered_app() -> Option<PathBuf> {
     }
     let library = filename(module)?;
     let app = library.with_file_name("blink-copy.exe");
-    registered_value(
-        w!("Software\\Classes\\CLSID\\{A87B7B76-6C8B-4417-A42B-C43D21124497}\\InprocServer32"),
-        null(),
-        library.as_os_str(),
-    )?;
-    // Incomplete registration during non-transactional updates is never active.
-    for key in [
-        w!("Software\\Classes\\Directory\\shellex\\DragDropHandlers\\Ahsrada.BlinkCopy"),
-        w!("Software\\Classes\\Drive\\shellex\\DragDropHandlers\\Ahsrada.BlinkCopy"),
-    ] {
-        registered_value(
-            key,
-            null(),
-            OsStr::new("{A87B7B76-6C8B-4417-A42B-C43D21124497}"),
-        )?;
-        registered_value(key, w!("BlinkCopy.Owner"), app.as_os_str())?;
+    if library != app.with_file_name(registration::DLL) {
+        return None;
+    }
+    for key in registration::keys(&app).ok()? {
+        let opened = registration::open(HKEY_CURRENT_USER, &key.path).ok()??;
+        if !opened.matches(&key).ok()? {
+            return None;
+        }
     }
     app.is_file().then_some(app)
 }

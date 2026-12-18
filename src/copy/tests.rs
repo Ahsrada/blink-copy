@@ -204,7 +204,7 @@ fn finishing_a_file_keeps_other_workers_in_flight_bytes() {
             dest.join("out"),
             &source.metadata().unwrap(),
         );
-        copy_file(&item, 8, &state, true, None).unwrap();
+        copy_file(&item, 8, &state, true).unwrap();
         assert_eq!(state.current_bytes.load(Relaxed), 123);
         assert_eq!(state.bytes.load(Relaxed), 8);
         assert_eq!(state.files.load(Relaxed), 1);
@@ -280,7 +280,7 @@ fn a_late_conflict_preserves_both_files_and_cleans_up_staging() {
                 .pop()
                 .unwrap();
             fs::write(&item.target, b"winner").unwrap();
-            let error = copy_file(&item, 8, &progress, true, None).unwrap_err();
+            let error = copy_file(&item, 8, &progress, true).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{error}");
             assert_eq!(fs::read_dir(dest).unwrap().count(), 1, "{error}");
             assert_eq!(
@@ -292,4 +292,20 @@ fn a_late_conflict_preserves_both_files_and_cleans_up_staging() {
             assert_eq!(progress.files.load(Relaxed), 0);
         });
     }
+}
+
+#[test]
+fn a_failed_response_after_a_real_rename_never_deletes_the_published_file() {
+    with_paths(|source, dest| {
+        let temp = dest.join("owned.part");
+        let target = dest.join("published.bin");
+        let file = win32::copy_new(source, &temp, &Progress::default(), false).unwrap();
+        win32::publish_absolute(&file, &target).unwrap();
+        let failure = win32::RenameError::Failed(Error::other("late API error"));
+        let error = finish_publication(Err(failure), &file, &temp, &target).unwrap_err();
+        drop(file);
+        assert!(error.to_string().contains("owned.part"));
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        assert_eq!(fs::read(source).unwrap(), b"original");
+    });
 }

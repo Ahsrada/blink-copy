@@ -1,9 +1,8 @@
+#[path = "shell/dropfiles.rs"]
+mod dropfiles;
 use std::{
-    ffi::OsString,
     io::{self, Error, ErrorKind},
-    mem::offset_of,
-    os::windows::ffi::OsStringExt,
-    path::{Component, PathBuf, Prefix},
+    path::PathBuf,
     ptr, slice,
 };
 use windows_sys::Win32::{
@@ -15,7 +14,7 @@ use windows_sys::Win32::{
         Memory::{GlobalLock, GlobalSize, GlobalUnlock},
         Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
     },
-    UI::Shell::{CFSTR_PREFERREDDROPEFFECT, DROPFILES},
+    UI::Shell::CFSTR_PREFERREDDROPEFFECT,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,7 +83,7 @@ impl Clipboard {
         if len == 0 {
             return Err(invalid());
         }
-        if len > 16 * 1024 * 1024 {
+        if len > dropfiles::MAX_BYTES {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "클립보드 파일 정보가 16 MiB를 넘습니다. 항목을 나눠서 복사하세요.",
@@ -108,19 +107,11 @@ fn invalid() -> Error {
     )
 }
 
-fn dword(bytes: &[u8], offset: usize) -> io::Result<u32> {
-    let bytes = bytes
-        .get(offset..)
-        .and_then(|b| b.first_chunk())
-        .ok_or_else(invalid)?;
-    Ok(u32::from_le_bytes(*bytes))
-}
-
 fn parse_action(data: &[u8]) -> io::Result<ClipboardAction> {
     // Explorer can offer links alongside copies. Never infer a move from
     // a combined effect or accept flags that we do not understand.
     const COPY_OR_LINK: u32 = DROPEFFECT_COPY | DROPEFFECT_LINK;
-    match dword(data, 0)? {
+    match dropfiles::dword(data, 0).ok_or_else(invalid)? {
         DROPEFFECT_COPY | COPY_OR_LINK => Ok(ClipboardAction::Copy),
         DROPEFFECT_MOVE => Ok(ClipboardAction::Move),
         _ => Err(Error::new(
@@ -141,59 +132,21 @@ fn require_copy(action: ClipboardAction) -> io::Result<()> {
 }
 
 fn parse_paths(data: &[u8]) -> io::Result<Vec<PathBuf>> {
-    let start = dword(data, offset_of!(DROPFILES, pFiles))? as usize;
-    if start < size_of::<DROPFILES>() || !start.is_multiple_of(2) {
-        return Err(invalid());
-    }
-    if dword(data, offset_of!(DROPFILES, fWide))? == 0 {
-        return Err(Error::new(
-            ErrorKind::Unsupported,
-            "유니코드 파일 목록만 지원합니다.",
-        ));
-    }
-
-    let mut paths = Vec::new();
-    let mut name = Vec::new();
-    for bytes in data.get(start..).ok_or_else(invalid)?.as_chunks::<2>().0 {
-        let unit = u16::from_le_bytes(*bytes);
-        if unit != 0 {
-            if name.len() == 32_767 {
-                return Err(invalid());
-            }
-            name.push(unit);
-        } else if name.is_empty() {
-            // A second NUL ends the list. GlobalSize can include allocator padding.
-            return if paths.is_empty() {
-                Err(invalid())
-            } else {
-                Ok(paths)
-            };
-        } else {
-            let path = PathBuf::from(OsString::from_wide(&name));
-            let Some(Component::Prefix(prefix)) = path.components().next() else {
-                return Err(invalid());
-            };
-            if !path.is_absolute()
-                || !matches!(
-                    prefix.kind(),
-                    Prefix::Disk(_)
-                        | Prefix::VerbatimDisk(_)
-                        | Prefix::UNC(..)
-                        | Prefix::VerbatimUNC(..)
-                )
-            {
-                return Err(invalid());
-            }
-            paths.push(path);
-            name.clear();
+    // The explicit clipboard command is bounded by the block size. It does
+    // not use the shell extension's per-selection execution budget.
+    dropfiles::decode(data, usize::MAX).map_err(|kind| match kind {
+        ErrorKind::Unsupported => {
+            Error::new(ErrorKind::Unsupported, "유니코드 파일 목록만 지원합니다.")
         }
-    }
-    Err(invalid())
+        _ => invalid(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::offset_of;
+    use windows_sys::Win32::UI::Shell::DROPFILES;
 
     fn drop_files(names: &str) -> Vec<u8> {
         let mut data = vec![0; size_of::<DROPFILES>()];

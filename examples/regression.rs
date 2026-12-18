@@ -1,30 +1,29 @@
 //! regression.exe fixed | usb
 //! Compare two pinned Blink Copy binaries on the same small-file fixture.
+#[path = "common/cleanup.rs"]
+mod cleanup;
 mod common;
+#[path = "common/pinned.rs"]
+mod pinned;
 
+use cleanup::Directory;
 use common::{
-    Manifest, Result, SMALL_BYTES, SMALL_COUNT, SOURCE, check_dir, create_source, verify,
-    verify_output,
+    Result, SMALL_BYTES, SMALL_COUNT, SOURCE, check_dir, create_source, verify, verify_output,
 };
+use pinned::Binary;
 use std::{
     env,
     fs::{self, File},
-    io::{self, Read, Write},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
-    path::{Path, PathBuf},
+    io::{self, Write},
+    os::windows::ffi::OsStrExt,
+    path::Path,
     process::{Command, Stdio},
     ptr, thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, GetDiskFreeSpaceExW,
-    GetDiskFreeSpaceW, GetFileInformationByHandle, SetFileInformationByHandle,
-};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDiskFreeSpaceW};
 
 const TOTAL: u64 = SMALL_BYTES * SMALL_COUNT as u64;
-type FileId = (u32, u32, u32);
 const ROUNDS: usize = 3;
 const HEADER: &str = "round,base,mode,position,engine,files,bytes,prepare_ms,copy_ms,target_verify_ms,source_verify_ms,files_per_second,mib_per_second,blake3,exe_blake3";
 
@@ -64,141 +63,7 @@ fn space(base: &Path, copies: u64) -> Result<()> {
     Ok(())
 }
 
-// Keep every enclosing directory open without delete sharing. For cleanup,
-// transition to a delete-capable handle and recheck identity before using it.
-fn open(path: &Path, directory: bool, delete: bool) -> Result<(File, FileId)> {
-    let share = if directory {
-        FILE_SHARE_READ | FILE_SHARE_WRITE
-    } else {
-        FILE_SHARE_READ
-    };
-    let file = File::options()
-        .access_mode(FILE_GENERIC_READ | if delete { DELETE } else { 0 })
-        .share_mode(share)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: file owns the handle and info is an initialized output buffer.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != directory
-        // Cargo may hard-link a binary. Multiple links are unsafe for cleanup.
-        || (delete && !directory && info.nNumberOfLinks != 1)
-    {
-        return Err(format!("Unexpected type or link at {}", path.display()).into());
-    }
-    Ok((
-        file,
-        (
-            info.dwVolumeSerialNumber,
-            info.nFileIndexHigh,
-            info.nFileIndexLow,
-        ),
-    ))
-}
-
-fn remove(file: File) -> Result<()> {
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // SAFETY: this exact handle was checked and remains live until return.
-    if unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            FileDispositionInfo,
-            ptr::from_ref(&disposition).cast(),
-            size_of_val(&disposition) as u32,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    Ok(())
-}
-
-struct Directory {
-    path: PathBuf,
-    guard: File,
-    id: FileId,
-}
-
-impl Directory {
-    fn pin(path: PathBuf) -> Result<Self> {
-        let (guard, id) = open(&path, true, false)?;
-        Ok(Self { path, guard, id })
-    }
-
-    fn create(path: PathBuf) -> Result<Self> {
-        fs::create_dir(&path)?;
-        Self::pin(path)
-    }
-
-    fn remove_empty(self) -> Result<()> {
-        drop(self.guard);
-        let (file, id) = open(&self.path, true, true)?;
-        if self.id != id {
-            return Err(format!("Directory changed at {}", self.path.display()).into());
-        }
-        remove(file)
-    }
-
-    fn inventory(&self, manifest: &Manifest) -> Result<Vec<FileId>> {
-        // Preflight delete access and link counts for all three copies before
-        // deleting anything. Requesting DELETE alone does not mark a file.
-        manifest
-            .files
-            .keys()
-            .map(|name| open(&self.path.join(name), false, true).map(|(_, id)| id))
-            .collect()
-    }
-
-    fn remove_data(self, manifest: &Manifest, ids: Vec<FileId>) -> Result<()> {
-        // Outside the measured intervals. Re-read on the same handle we will
-        // delete through so that a late replacement cannot redirect cleanup.
-        let mut data = [0; SMALL_BYTES as usize];
-        for ((name, expected), before) in manifest.files.iter().zip(ids) {
-            let path = self.path.join(name);
-            let (mut file, id) = open(&path, false, true)?;
-            if id != before {
-                return Err(format!("File replaced at {}", path.display()).into());
-            }
-            file.read_exact(&mut data)?;
-            if file.metadata()?.len() != SMALL_BYTES || blake3::hash(&data) != *expected {
-                return Err(format!("File changed at {}", path.display()).into());
-            }
-            remove(file)?;
-        }
-        // The OS refuses to remove a directory containing an unknown entry.
-        self.remove_empty()
-    }
-}
-
-struct Binary {
-    label: &'static str,
-    path: PathBuf,
-    hash: blake3::Hash,
-    _guard: File,
-}
-
 impl Binary {
-    fn load(target: &Path, label: &'static str, folder: &str) -> Result<Self> {
-        let mut path = target.to_owned();
-        for part in Path::new(folder) {
-            path.push(part);
-            check_dir(&path)?;
-        }
-        path.push("blink-copy.exe");
-        let (mut guard, _) = open(&path, false, false)?;
-        let hash = blake3::Hasher::new().update_reader(&mut guard)?.finalize();
-        println!("{label}  {}  {hash}", path.display());
-        Ok(Self {
-            label,
-            path,
-            hash,
-            _guard: guard,
-        })
-    }
-
     fn run(&self, source: &Path, dest: &Path) -> Result<f64> {
         let mut command = Command::new(&self.path);
         command
@@ -293,8 +158,8 @@ fn main() -> Result<()> {
     };
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     check_dir(&target)?;
-    let baseline = Binary::load(&target, "baseline", "bench-e8cd6c4")?;
-    let candidate = Binary::load(&target, "candidate", "candidate/release")?;
+    let baseline = Binary::load("baseline", Some(target.join("bench-e8cd6c4")))?;
+    let candidate = Binary::load("candidate", Some(target.join("candidate/release")))?;
     if baseline.hash == candidate.hash {
         return Err("The two executables are identical".into());
     }
@@ -322,7 +187,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use common::tests::TempDir;
+    use common::temp::TempDir;
 
     #[test]
     fn cleanup_refuses_aliases_and_identical_replacements() -> Result<()> {

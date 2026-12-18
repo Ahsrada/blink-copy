@@ -3,48 +3,19 @@ use super::*;
 #[cfg(test)]
 #[path = "pipeline_tests.rs"]
 mod pipeline_tests;
-use std::{
-    io::Read,
-    sync::{Arc, Mutex, mpsc},
-};
+use std::sync::{Arc, Mutex, mpsc};
 
 pub(super) const QUEUE_DEPTH: usize = 32;
 const SERIAL_DEPTH: usize = 4;
-const START_AT: usize = 16;
-
-#[derive(Clone, Copy)]
-pub(super) struct Limits {
-    workers: usize,
-    copies: usize,
-}
-
-impl Limits {
-    pub(super) const SERIAL: Self = Self {
-        workers: 1,
-        copies: 1,
-    };
-    pub(super) const PARALLEL: Self = Self {
-        workers: 8,
-        copies: 8,
-    };
-    // The 10,000-file removable NTFS probe favored 32/32 over 32/4 and
-    // 32/8. Equal limits use the worker bound without a second semaphore.
-    pub(super) const USB: Self = Self {
-        workers: 32,
-        copies: 32,
-    };
-}
-
 struct Prepared {
     item: Item,
     len: u64,
     _source: File,
 }
 
-// Hold the source open from preflight through the non-replacing rename. Reads
-// warm the system cache; only CopyFile2 moves the streams and file metadata.
-fn prepare(item: Item, buffer: &mut [u8], progress: &Progress) -> io::Result<Prepared> {
-    let (mut source, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+// Pin the source through publication, including time waiting in the queue.
+fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
+    let (source, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
         progress.remember_failure(&item.source, &item.target, None, None, e);
     })?;
     let len = metadata.len();
@@ -53,11 +24,6 @@ fn prepare(item: Item, buffer: &mut [u8], progress: &Progress) -> io::Result<Pre
             &item.source,
             Error::new(ErrorKind::InvalidData, "대기 중 원본이 변경되었습니다."),
         ));
-    }
-    if !buffer.is_empty() && len != 0 {
-        source
-            .read_exact(&mut buffer[..len as usize])
-            .map_err(|e| at(&item.source, e))?;
     }
     Ok(Prepared {
         item,
@@ -76,29 +42,24 @@ fn work(
     stop: &AtomicBool,
     progress: &Progress,
     local_ntfs: bool,
-    slots: Option<&slots::Slots>,
+    published: Option<&mpsc::Sender<Item>>,
 ) {
     loop {
         // Release the receiver mutex before starting any file I/O.
         let task = jobs.lock().unwrap().recv();
         let Ok((job, errors)) = task else { break };
-        // Do not hold the job mutex while waiting. A different worker may
-        // have failed, or the user may have cancelled, during that wait.
-        let permit = slots
-            .filter(|_| !stop.load(Relaxed))
-            .map(slots::Slots::acquire);
-        if stop.load(Relaxed) {
-            drop(permit);
-        } else {
+        if !stop.load(Relaxed) {
             let result = progress
                 .check()
-                .and_then(|_| copy_file(&job.item, job.len, progress, local_ntfs, permit));
+                .and_then(|_| copy_file(&job.item, job.len, progress, local_ntfs));
             if let Err(error) = result {
                 stop.store(true, Relaxed);
                 let _ = errors.send(error);
+            } else if let Some(tx) = published {
+                let _ = tx.send(job.item);
             }
         }
-        drop(job);
+        drop(job._source);
         drop(errors);
     }
 }
@@ -107,13 +68,11 @@ pub(super) struct Pipeline<'s, 'env> {
     scope: &'s thread::Scope<'s, 'env>,
     progress: &'env Progress,
     local_ntfs: bool,
-    read_ahead: bool,
-    limits: Limits,
+    workers: usize,
     queue: Option<mpsc::SyncSender<Task>>,
     stopped: Arc<AtomicBool>,
     waiting: Vec<Item>,
     group: Option<Group>,
-    buffer: Vec<u8>,
     #[cfg(test)]
     starts: usize,
 }
@@ -123,31 +82,28 @@ impl<'s, 'env> Pipeline<'s, 'env> {
         scope: &'s thread::Scope<'s, 'env>,
         progress: &'env Progress,
         local_ntfs: bool,
-        limits: Limits,
-        read_ahead: bool,
+        workers: usize,
     ) -> Self {
         Self {
             scope,
             progress,
             local_ntfs,
-            read_ahead,
-            limits,
+            workers,
             queue: None,
             stopped: Arc::new(AtomicBool::new(false)),
             waiting: Vec::new(),
             group: None,
-            buffer: Vec::new(),
             #[cfg(test)]
             starts: 0,
         }
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, published: Option<mpsc::Sender<Item>>) {
         #[cfg(test)]
         {
             self.starts += 1;
         }
-        let Limits { workers, copies } = self.limits;
+        let workers = self.workers;
         let depth = if workers == 1 {
             SERIAL_DEPTH
         } else {
@@ -156,11 +112,10 @@ impl<'s, 'env> Pipeline<'s, 'env> {
         let (send, receive) = mpsc::sync_channel::<Task>(depth);
         let receive = Arc::new(Mutex::new(receive));
         let (progress, local_ntfs) = (self.progress, self.local_ntfs);
-        let slots = (copies < workers).then(|| Arc::new(slots::Slots::new(copies)));
         for _ in 0..workers {
             let (jobs, stop) = (Arc::clone(&receive), Arc::clone(&self.stopped));
-            let slots = slots.clone();
-            let worker = move || work(&jobs, &stop, progress, local_ntfs, slots.as_deref());
+            let published = published.clone();
+            let worker = move || work(&jobs, &stop, progress, local_ntfs, published.as_ref());
             if thread::Builder::new()
                 .spawn_scoped(self.scope, worker)
                 .is_err()
@@ -170,22 +125,20 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             self.queue.get_or_insert_with(|| send.clone());
         }
         if self.queue.is_none() {
-            self.limits.workers = 0;
-        } else if self.read_ahead {
-            self.buffer.resize(SMALL_LIMIT as usize, 0);
+            self.workers = 0;
         }
     }
 
     pub(super) fn push(&mut self, item: Item) -> io::Result<()> {
         if self.group.is_none() {
             self.waiting.push(item);
-            if self.waiting.len() < START_AT {
+            if self.waiting.len() < BATCH_MIN {
                 return Ok(());
             }
-            if self.queue.is_none() && self.limits.workers != 0 {
-                self.start();
+            if self.queue.is_none() && self.workers != 0 {
+                self.start(None);
             }
-            if self.limits.workers == 0 {
+            if self.workers == 0 {
                 return self.flush();
             }
             self.group = Some(mpsc::channel());
@@ -204,7 +157,10 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             return self.drain(None);
         }
         self.progress.check()?;
-        let job = prepare(item, &mut self.buffer, self.progress)?;
+        self.enqueue(prepare(item, self.progress)?)
+    }
+
+    fn enqueue(&self, job: Prepared) -> io::Result<()> {
         self.progress.check()?;
         let errors = self.group.as_ref().unwrap().0.clone();
         self.queue
@@ -226,7 +182,11 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             0 => Ok(()),
             1 => Err(errors.pop().unwrap()),
             _ => Err(Error::new(
-                errors[0].kind(),
+                errors
+                    .iter()
+                    .map(Error::kind)
+                    .find(|&k| k != ErrorKind::Interrupted)
+                    .unwrap_or(ErrorKind::Interrupted),
                 errors
                     .iter()
                     .map(ToString::to_string)
@@ -237,16 +197,16 @@ impl<'s, 'env> Pipeline<'s, 'env> {
     }
 
     // Directory and large-file boundaries drain the queue without tearing
-    // down workers. Short runs never start a worker or issue prefetch reads.
+    // down workers. Short runs never start a worker.
     pub(super) fn flush(&mut self) -> io::Result<()> {
         self.drain(None)?;
         for item in self.waiting.drain(..) {
             self.progress.check()?;
-            let job = prepare(item, &mut [], self.progress)?;
+            let job = prepare(item, self.progress)?;
             self.progress.check()?;
-            copy_file(&job.item, job.len, self.progress, self.local_ntfs, None)?;
+            copy_file(&job.item, job.len, self.progress, self.local_ntfs)?;
         }
-        self.progress.check()
+        Ok(())
     }
 
     pub(super) fn finish(mut self, result: io::Result<()>) -> io::Result<()> {
@@ -258,10 +218,64 @@ impl<'s, 'env> Pipeline<'s, 'env> {
     }
 }
 
+impl Destination {
+    // A selected file arrives with a validated, pinned source. Return the
+    // first unsubmitted index so a new conflict can use normal resolution.
+    pub(crate) fn copy_selection(
+        &self,
+        count: usize,
+        progress: &Progress,
+        mut prepare_next: impl FnMut(usize) -> io::Result<Option<(PathBuf, File, u64)>>,
+        mut notify: impl FnMut(&Path, &Path),
+    ) -> io::Result<usize> {
+        let (_, workers) = self.worker_count(storage::parallel_small_files);
+        thread::scope(|scope| {
+            let mut pipe = Pipeline::new(scope, progress, self.local_ntfs(), workers);
+            let (tx, rx) = mpsc::channel();
+            pipe.start(Some(tx));
+            if pipe.queue.is_none() {
+                return Ok(0);
+            }
+            pipe.group = Some(mpsc::channel());
+            let mut submitted = 0;
+            let mut announce = || {
+                for item in rx.try_iter() {
+                    notify(&item.source, &item.target);
+                }
+            };
+            let result = (|| {
+                while submitted < count && !pipe.stopped.load(Relaxed) {
+                    announce();
+                    progress.check()?;
+                    let Some((source, guard, len)) = prepare_next(submitted)? else {
+                        break;
+                    };
+                    let target = self.path.join(source.file_name().unwrap());
+                    let item = Item {
+                        source,
+                        target,
+                        small: true,
+                    };
+                    pipe.enqueue(Prepared {
+                        item,
+                        len,
+                        _source: guard,
+                    })?;
+                    submitted += 1;
+                }
+                Ok(())
+            })();
+            let result = pipe.finish(result);
+            announce();
+            result.map(|()| submitted)
+        })
+    }
+}
+
 #[cfg(test)]
 pub(super) fn run_test(items: Vec<Item>, state: &Progress, local_ntfs: bool) -> io::Result<()> {
     thread::scope(|scope| {
-        let mut pipe = Pipeline::new(scope, state, local_ntfs, Limits::USB, false);
+        let mut pipe = Pipeline::new(scope, state, local_ntfs, 32);
         let result = items
             .into_iter()
             .try_for_each(|item| pipe.push(item))

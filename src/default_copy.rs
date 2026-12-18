@@ -4,22 +4,15 @@ mod direct;
 
 use crate::{
     copy,
-    shell::{Key, Registry, registry},
+    shell::{
+        Key, Registry,
+        registration::{DLL, is_app, keys},
+        registry,
+    },
     storage,
 };
 use std::{env, fs::File, io, path::Path};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-
-const CLSID: &str = "{A87B7B76-6C8B-4417-A42B-C43D21124497}";
-const DLL: &str = "blink_copy_shell.dll";
-
-fn is_app(exe: &Path) -> bool {
-    exe.is_absolute()
-        && exe
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("blink-copy.exe"))
-        && exe.to_str().is_some_and(|s| !s.contains(['"', '\0']))
-}
 
 // Only enable from a local installation. Pin the actual library against
 // replacement during registration, without loading it into the GUI process.
@@ -70,38 +63,6 @@ pub(crate) fn set_enabled(enabled: bool) -> io::Result<()> {
         registry::notify();
     }
     Ok(())
-}
-
-fn keys(exe: &Path) -> io::Result<[Key; 4]> {
-    let owner = exe.to_str().filter(|_| is_app(exe)).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "blink-copy.exe 경로를 확인하세요.",
-        )
-    })?;
-    let class = format!(r"Software\Classes\CLSID\{CLSID}");
-    let handler = |kind: &str| Key {
-        path: format!(r"Software\Classes\{kind}\shellex\DragDropHandlers\Ahsrada.BlinkCopy"),
-        children: 0,
-        values: vec![("", CLSID.into()), ("BlinkCopy.Owner", owner.into())],
-    };
-    Ok([
-        Key {
-            path: class.clone(),
-            children: 1,
-            values: vec![("", "Blink Copy".into()), ("BlinkCopy.Owner", owner.into())],
-        },
-        Key {
-            path: format!(r"{class}\InprocServer32"),
-            children: 0,
-            values: vec![
-                ("", exe.with_file_name(DLL).to_str().unwrap().into()),
-                ("ThreadingModel", "Apartment".into()),
-            ],
-        },
-        handler("Directory"),
-        handler("Drive"),
-    ])
 }
 
 fn conflict(path: &str) -> io::Error {

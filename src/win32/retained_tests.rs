@@ -36,6 +36,7 @@ fn cumulative_stream_counts_never_regress_or_double_count() {
     let context = Context {
         state: &state,
         retain: false,
+        planned: 12,
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
         tracked: state.track(Path::new("input.bin")),
@@ -45,6 +46,11 @@ fn cumulative_stream_counts_never_regress_or_double_count() {
     }
     assert_eq!(state.current_bytes.load(Relaxed), 123 + 12);
     assert_eq!(state.current_file(), Some(("input.bin".into(), 12, 16)));
+    context.record(16, 16);
+    assert_eq!(state.current_file(), Some(("input.bin".into(), 16, 16)));
+    assert_eq!(state.byte_counts(), (0, 123 + 12));
+    context.commit();
+    assert_eq!(state.byte_counts(), (12, 123));
 }
 
 #[test]

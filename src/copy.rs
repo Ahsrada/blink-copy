@@ -1,10 +1,13 @@
 use std::{
     cell::OnceCell,
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File, Metadata, OpenOptions},
     hash::{BuildHasher, RandomState},
     io::{self, Error, ErrorKind},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{self, Component, Path, PathBuf, Prefix},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     thread,
@@ -24,8 +27,6 @@ mod pipeline;
 pub(crate) mod progress;
 #[path = "copy/retry.rs"]
 pub(crate) mod retry;
-#[path = "copy/slots.rs"]
-pub(crate) mod slots;
 
 pub use self::progress::Progress;
 
@@ -35,6 +36,47 @@ mod tests;
 fn at(path: &Path, error: Error) -> Error {
     Error::new(error.kind(), format!("{}  {error}", path.display()))
 }
+
+// Compare native names without folding unpaired UTF-16 units into U+FFFD.
+pub(crate) struct Name(Vec<u16>);
+
+impl Name {
+    pub(crate) fn of(name: &std::ffi::OsStr) -> Self {
+        Self(name.encode_wide().collect())
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+        // Both are live Windows file-name components with explicit UTF-16 lengths.
+        let order = unsafe {
+            CompareStringOrdinal(
+                self.0.as_ptr(),
+                self.0.len() as i32,
+                other.0.as_ptr(),
+                other.0.len() as i32,
+                1,
+            )
+        };
+        if order == 0 {
+            self.0.cmp(&other.0)
+        } else {
+            order.cmp(&CSTR_EQUAL)
+        }
+    }
+}
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for Name {}
 
 pub(crate) fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
     let excluded = FILE_ATTRIBUTE_REPARSE_POINT
@@ -123,7 +165,7 @@ pub(crate) fn pin_destination(path: &Path) -> io::Result<File> {
 
 fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<Item>> {
     let mut items = Vec::new();
-    let mut names = HashSet::new();
+    let mut names = BTreeSet::new();
     let mut parents = Vec::new();
     for input in sources {
         state.check()?;
@@ -152,7 +194,7 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
                 ));
             }
         }
-        if !names.insert(name.to_string_lossy().to_lowercase()) {
+        if !names.insert(Name::of(name)) {
             return Err(at(
                 &target,
                 Error::new(ErrorKind::AlreadyExists, "선택한 항목의 이름이 중복됩니다."),
@@ -184,7 +226,13 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
                 "같은 원본을 두 번 선택했습니다.",
             ));
         }
+        let mut previous = None;
         for item in &items {
+            state.check()?;
+            if previous == item.source.parent() {
+                continue;
+            }
+            previous = item.source.parent();
             for path in item.source.ancestors().skip(1) {
                 if ids.contains(&win32::file_id(path)?) {
                     return Err(at(
@@ -201,13 +249,7 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
     Ok(items)
 }
 
-fn copy_file(
-    item: &Item,
-    bytes: u64,
-    state: &Progress,
-    local_ntfs: bool,
-    permit: Option<slots::Permit<'_>>,
-) -> io::Result<()> {
+fn copy_file(item: &Item, bytes: u64, state: &Progress, local_ntfs: bool) -> io::Result<()> {
     let parent = item
         .target
         .parent()
@@ -217,13 +259,11 @@ fn copy_file(
 
     // Never remove a path after a failed exclusive create. It may predate this job.
     let fast = local_ntfs && bytes <= SMALL_LIMIT;
-    let staged = win32::copy_new(&item.source, &temp, state, fast).map_err(|e| {
-        state.remember_failure(&item.source, &item.target, None, None, &e);
-        at(&item.source, e)
-    })?;
-    // Other workers can copy while this worker publishes and closes the file.
-    // Both the original pin and our exclusive staging handle stay live.
-    drop(permit);
+    let (staged, pending) =
+        win32::copy_pending(&item.source, &temp, state, fast, bytes).map_err(|e| {
+            state.remember_failure(&item.source, &item.target, None, None, &e);
+            at(&item.source, e)
+        })?;
     let outcome = state
         .check()
         .map_err(win32::RenameError::Failed)
@@ -235,8 +275,7 @@ fn copy_file(
             }
         });
     finish_publication(outcome, &staged, &temp, &item.target)?;
-    state.bytes.fetch_add(bytes, Relaxed);
-    state.files.fetch_add(1, Relaxed);
+    pending.commit();
     Ok(())
 }
 
@@ -248,19 +287,12 @@ fn finish_publication(
 ) -> io::Result<()> {
     match outcome {
         Ok(()) => Ok(()),
-        // If the wait failed, this handle might already refer to the final name.
-        // Never issue a deletion while the result of the rename is unknown.
-        Err(win32::RenameError::Unconfirmed(e)) => Err(at(
-            target,
-            Error::new(
-                e.kind(),
-                format!(
-                    "이름 변경 결과를 확인할 수 없어 파일을 보존했습니다. 임시 경로 {}  {e}",
-                    temp.display()
-                ),
-            ),
-        )),
-        Err(win32::RenameError::Failed(e)) => {
+        // A remote server can commit a rename before reporting a failure.
+        // Discard only when the staging name still identifies this handle.
+        Err(win32::RenameError::Failed(e))
+            if matches!((win32::handle_id(staged), win32::file_id(temp)),
+                (Ok(held), Ok(named)) if held == named) =>
+        {
             if let Err(cleanup) = win32::discard(staged) {
                 return Err(at(
                     temp,
@@ -269,10 +301,18 @@ fn finish_publication(
             }
             Err(at(target, e))
         }
+        Err(win32::RenameError::Unconfirmed(e) | win32::RenameError::Failed(e)) => Err(at(
+            target,
+            Error::other(format!(
+                "이름 변경 결과를 확인할 수 없어 파일을 보존했습니다. 임시 경로 {}  {e}",
+                temp.display()
+            )),
+        )),
     }
 }
 
-const SMALL_LIMIT: u64 = 64 * 1024;
+pub(crate) const SMALL_LIMIT: u64 = 64 * 1024;
+pub(crate) const BATCH_MIN: usize = 16;
 
 pub fn copy(sources: &[PathBuf], destination: &Path, state: &Progress) -> io::Result<()> {
     copy_with_policy(sources, destination, state, storage::parallel_small_files)
@@ -284,23 +324,10 @@ fn copy_with_policy(
     state: &Progress,
     policy: impl FnOnce(&Path) -> bool,
 ) -> io::Result<()> {
-    // Keep the producer and its pinned handles. Only CopyFile2 reads data
-    // in normal operation. The stages example can still measure both policies.
-    copy_configured(sources, destination, state, policy, false)
-}
-
-fn copy_configured(
-    sources: &[PathBuf],
-    destination: &Path,
-    state: &Progress,
-    policy: impl FnOnce(&Path) -> bool,
-    allow_prefetch: bool,
-) -> io::Result<()> {
     state.check()?;
     let dest = Destination::open(destination)?;
     let roots = plan(sources, &dest.path, state)?;
-    let read_ahead = allow_prefetch && roots.iter().all(|root| storage::local_drive(&root.source));
-    dest.walk(roots, Vec::new(), state, policy, read_ahead)
+    dest.walk(roots, Vec::new(), state, policy)
 }
 
 // One destination per job. Only directory traversal or a batch of planned
@@ -310,7 +337,7 @@ pub(crate) struct Destination {
     pub(crate) id: win32::FileId,
     guard: File,
     ntfs: OnceCell<bool>,
-    workers: OnceCell<(bool, pipeline::Limits)>,
+    workers: OnceCell<(bool, usize)>,
 }
 
 pub(crate) type Directory = (fs::ReadDir, PathBuf, File, File);
@@ -346,13 +373,7 @@ impl Destination {
         let (_guard, info) = pinned;
         state.check()?;
         let item = Item::new(source.to_owned(), target.to_owned(), &info);
-        copy_file(
-            &item,
-            info.len(),
-            state,
-            item.small && self.local_ntfs(),
-            None,
-        )
+        copy_file(&item, info.len(), state, item.small && self.local_ntfs())
     }
 
     pub(crate) fn copy_contents(&self, directory: Directory, state: &Progress) -> io::Result<()> {
@@ -361,8 +382,21 @@ impl Destination {
             vec![directory],
             state,
             storage::parallel_small_files,
-            false,
         )
+    }
+
+    fn worker_count(&self, policy: impl FnOnce(&Path) -> bool) -> (bool, usize) {
+        *self.workers.get_or_init(|| {
+            let parallel = policy(&self.path);
+            let count = if !parallel {
+                1
+            } else if self.local_ntfs() && storage::usb_removable(&self.path) {
+                32
+            } else {
+                8
+            };
+            (parallel, count)
+        })
     }
 
     fn walk(
@@ -371,28 +405,14 @@ impl Destination {
         mut stack: Vec<Directory>,
         state: &Progress,
         policy: impl FnOnce(&Path) -> bool,
-        allow_prefetch: bool,
     ) -> io::Result<()> {
         let mut roots = roots.into_iter();
         let local_ntfs = self.local_ntfs();
-        let (parallel, limits) = *self.workers.get_or_init(|| {
-            let parallel = policy(&self.path);
-            let limits = if !parallel {
-                pipeline::Limits::SERIAL
-            } else if local_ntfs && storage::usb_removable(&self.path) {
-                pipeline::Limits::USB
-            } else {
-                pipeline::Limits::PARALLEL
-            };
-            (parallel, limits)
-        });
-        let read_ahead = allow_prefetch && local_ntfs;
+        let (parallel, workers) = self.worker_count(policy);
         // The stack outlives the scope, even if enumeration fails midway.
         thread::scope(|scope| {
-            let mut pipeline =
-                pipeline::Pipeline::new(scope, state, local_ntfs, limits, read_ahead);
+            let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, workers);
             let result = (|| loop {
-                state.check()?;
                 let item = if let Some((entries, dest, ..)) = stack.last_mut() {
                     let Some(entry) = entries.next() else {
                         pipeline.flush()?;
@@ -410,11 +430,13 @@ impl Destination {
                     return pipeline.flush();
                 };
 
+                state.check()?;
                 if (parallel || local_ntfs) && item.small {
                     pipeline.push(item)?;
                     continue;
                 }
                 pipeline.flush()?;
+                state.check()?;
                 let (source_guard, metadata) =
                     pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
                         state.remember_failure(&item.source, &item.target, None, None, e);
@@ -434,7 +456,7 @@ impl Destination {
                     let target_guard = pin_destination(&item.target)?;
                     stack.push((entries, item.target, source_guard, target_guard));
                 } else {
-                    copy_file(&item, metadata.len(), state, local_ntfs, None)?;
+                    copy_file(&item, metadata.len(), state, local_ntfs)?;
                 }
             })();
             pipeline.finish(result)

@@ -1,5 +1,7 @@
 //! Small independent phase probe. Uses exclusively created test directories only.
 #![cfg(not(test))]
+#[path = "stages/slots.rs"]
+mod slots;
 #[allow(dead_code)]
 #[path = "../src/storage.rs"]
 mod storage;
@@ -11,13 +13,36 @@ mod copy {
     }
 
     pub fn probe(source: &Path, dest: &Path, prefetch: bool) -> io::Result<()> {
-        copy_configured(
-            &[source.to_owned()],
-            dest,
+        use std::io::Read;
+        let source = checked_root(source)?;
+        let _source = pin_destination(&source)?;
+        let folder = dest.join(source.file_name().unwrap());
+        fs::create_dir(&folder)?;
+        let output = Destination::open(&folder)?;
+        let inputs = fs::read_dir(&source)?
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut buffer = [0u8; SMALL_LIMIT as usize];
+        let count = output.copy_selection(
+            inputs.len(),
             &Progress::default(),
-            storage::parallel_small_files,
-            prefetch,
-        )
+            |index| {
+                let path = &inputs[index];
+                let (mut guard, meta) = pin(path, FILE_SHARE_READ)?;
+                if !meta.is_file() || meta.len() > SMALL_LIMIT {
+                    return Err(Error::other("unexpected input in prefetch experiment"));
+                }
+                if prefetch {
+                    guard.read_exact(&mut buffer[..meta.len() as usize])?;
+                }
+                Ok(Some((path.clone(), guard, meta.len())))
+            },
+            |_, _| {},
+        )?;
+        if count != inputs.len() {
+            return Err(Error::other("incomplete prefetch experiment"));
+        }
+        Ok(())
     }
 }
 #[allow(dead_code)]
@@ -30,7 +55,7 @@ mod win32 {
         progress: &Progress,
         retain: bool,
     ) -> io::Result<(File, bool, std::time::Instant)> {
-        let created = stage(src, dest, progress, retain)?;
+        let (created, _pending) = stage_with_options(src, dest, progress, retain, u64::MAX, 0)?;
         let copied = std::time::Instant::now();
         let retained = created.retained.is_some();
         Ok((take_staged(dest, created)?, retained, copied))

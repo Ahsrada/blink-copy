@@ -19,6 +19,7 @@
 //! Polling may miss short-lived windows and memory peaks. WM_NULL measures a
 //! round trip through the UI thread, not time to paint. A failed send while
 //! the window still exists counts as a failure, including the 250 ms timeout.
+#![cfg(not(test))]
 #[path = "gui_probe/capture.rs"]
 mod capture;
 mod common;

@@ -4,7 +4,7 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.2](https://github.com/Ahsrada/blink-copy/releases/download/0.1.2/blink-copy-0.1.2-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.2)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.2/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
+**[Windows x64 다운로드 · 0.1.3](https://github.com/Ahsrada/blink-copy/releases/download/0.1.3/blink-copy-0.1.3-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.3)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.3/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
 ![Blink Copy의 80px 높이 전송 속도 그래프 미리보기](docs/images/progress.png)
 
@@ -44,13 +44,13 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 - **진행 상황**　속도 그래프와 진행 막대를 한 창에서 확인합니다. **상세 보기**를 펼치면 현재 파일명, 파일별 진행률, 원본과 대상 경로가 표시됩니다.
 - **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다.
-- **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다.
+- **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다. 결정하는 동안 같은 작업의 다른 파일을 계속 처리합니다.
 - **파일 내용 검증**　설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
 - **드라이브 간 이동**　검증 설정과 관계없이 쓰기 완료를 요청하고 내용을 대조합니다. 원본을 삭제하기 직전에도 원본과 대상의 식별자와 내용을 다시 확인합니다.
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. 주요 복사·이동 기능은 Windows 10 22H2와 로컬 NTFS에서 검증했습니다. **0.1.2는 코드 서명이 없는 평가판**입니다. Windows 11의 탐색기 연동은 추가 검증이 필요합니다.
+Windows 10·11 x64용입니다. 주요 복사·이동 기능은 Windows 10 22H2와 로컬 NTFS에서 검증했습니다. **0.1.3는 코드 서명이 없는 평가판**입니다. Windows 11의 탐색기 연동은 추가 검증이 필요합니다.
 
 정션과 심볼릭 링크, 온라인 전용 파일, 압축 파일 내부와 가상 폴더는 탐색기에서 처리하세요. 폴더의 추가 스트림, 소유권, 접근 권한과 하드링크 관계까지 보존해야 하는 백업에는 적합하지 않습니다. [지원 제한](docs/guide.md#지원-제한) · [데이터 보호 방식](docs/transfer.md)
 

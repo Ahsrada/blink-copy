@@ -11,6 +11,10 @@
 .\target\release\examples\compare.exe small
 ```
 
+0.1.3부터 `baseline.exe`, `compare.exe`, `matrix.exe`는 자신이 있는 `examples` 폴더의 바로 위에서 `blink-copy.exe`를 찾습니다. `--target-dir`을 바꾸면 제품과 측정 도구를 함께 빌드하고 새 경로에서 실행하세요. 해당 위치에 제품이 없으면 중단합니다. 이전 기준본을 지정하는 `matrix.exe --baseline standard`는 `target\bench-e8cd6c4\blink-copy.exe`를 사용합니다.
+
+세 도구 모두 측정할 EXE의 전체 경로와 BLAKE3를 출력합니다. 새 `compare`와 `matrix` 결과에는 CSV와 함께 실행 대상과 해시를 담은 JSON 파일이 생깁니다. 예를 들어 `matrix-standard-123.csv`의 실행 정보는 `matrix-standard-123.blink.json`의 `build`, `exe`, `exe_blake3`에서 확인할 수 있습니다. 결과를 보관할 때 두 파일을 함께 복사합니다.
+
 드라이브별 대용량 시험과 혼합 폴더·트리까지 포함하는 확장 시험은 아래에서 하나를 선택합니다.
 
 | 명령 | 범위 |
@@ -29,4 +33,4 @@
 - [측정 기준](rust-win32-file-copy.md#드라이브별-복사-비교)에 따라 원본과 복사본이 모두 검증된 회차·드라이브만 `target\compare-<모드>-<번호>.csv`에 기록합니다. 준비·원본 검증은 회차별로 드라이브당 한 번만 잰 공통값입니다. 복사·대상 검증은 프로그램별로 따로 잽니다. `compare.exe`의 대용량 시험과 `matrix.exe`의 모든 시험에서 원본과 대상의 쓰기 완료 대기 시간도 잽니다. 소형 시험의 flush 열은 0으로 기록합니다.
 - 이미 1회차가 끝났다면 `compare.exe small --from-round 2`로 2·3회차만 실행할 수 있습니다. 별도 CSV를 만들며 이전 CSV와 자동으로 합산하지 않습니다.
 
-프로젝트 내부에서 Blink Copy만 점검하려면 릴리스 빌드 후 `.\rust.cmd cargo run --release --example baseline`을 사용합니다. 기본값은 10,000개 1회입니다. 이전 [Blink Copy 기준 측정](copyfile2-baseline.md)과 [탐색기 포함 30,000개 비교](benchmarks/copy-30000.md)는 당시 조건으로 남겨 두었습니다.
+프로젝트 내부에서 Blink Copy만 점검하려면 `.\rust.cmd cargo build --release --frozen --bins --example baseline`으로 빌드한 뒤 `.\target\release\examples\baseline.exe`를 실행합니다. 기본값은 10,000개 1회입니다. 매회 원본과 복사본을 검증하고 실패한 자료는 남깁니다. 이전 [Blink Copy 기준 측정](copyfile2-baseline.md)과 [탐색기 포함 30,000개 비교](benchmarks/copy-30000.md)는 당시 조건으로 남겨 두었습니다.

@@ -8,12 +8,7 @@ $ErrorActionPreference = 'Stop'
 $project = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $target = Join-Path $project 'target'
 
-function Assert-OrdinaryDirectory([string]$path) {
-    $entry = Get-Item -LiteralPath $path -Force
-    if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Expected a normal directory at $path"
-    }
-}
+. "$PSScriptRoot\build-paths.ps1"
 
 function Copy-PackageFile([string]$source, [string]$destination) {
     $entry = Get-Item -LiteralPath $source -Force
@@ -51,9 +46,8 @@ function Test-PackageArchive([string]$archive, [string]$directory) {
 
 Push-Location -LiteralPath $project
 try {
-    foreach ($path in @($target, "$target\candidate", "$target\candidate\release", "$target\dist")) {
-        if (Test-Path -LiteralPath $path) { Assert-OrdinaryDirectory $path }
-    }
+    Assert-CandidateDirectories $target
+    if (Test-Path -LiteralPath "$target\dist") { Assert-OrdinaryDirectory "$target\dist" }
     & .\rust.cmd cargo build --frozen --release --target-dir target\candidate --bin blink-copy --lib --features desktop
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
     $exe = Get-Item -LiteralPath "$target\candidate\release\blink-copy.exe"

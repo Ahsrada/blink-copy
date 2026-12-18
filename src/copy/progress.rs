@@ -23,6 +23,7 @@ pub struct Progress {
     pub skipped_bytes: AtomicU64,
     pub failed: AtomicU64,
     pub totals_known: AtomicBool,
+    pub verifying: AtomicBool,
     pub(crate) retry: OnceLock<super::retry::Retry>,
     paused: AtomicBool,
     pause_lock: Mutex<()>,
@@ -31,6 +32,26 @@ pub struct Progress {
 }
 
 impl Progress {
+    // Snapshots and successful promotions share the tracking lock. A GUI tick
+    // must never count one file as both in flight and published (or neither).
+    pub(crate) fn commit(&self, bytes: u64, pending: u64) {
+        let _guard = self
+            .tracking
+            .get()
+            .map(|files| files.lock().unwrap_or_else(PoisonError::into_inner));
+        self.bytes.fetch_add(bytes, Relaxed);
+        self.current_bytes.fetch_sub(pending, Relaxed);
+        self.files.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn byte_counts(&self) -> (u64, u64) {
+        let _guard = self
+            .tracking
+            .get()
+            .map(|files| files.lock().unwrap_or_else(PoisonError::into_inner));
+        (self.bytes.load(Relaxed), self.current_bytes.load(Relaxed))
+    }
+
     pub(crate) fn check(&self) -> io::Result<()> {
         if self.may_continue() {
             Ok(())

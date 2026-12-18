@@ -6,13 +6,15 @@
 
 [셸 복사와 Ctrl+Z 후속 시험](benchmarks/ifileoperation-copy.md)에서 별도 EXE가 `IFileOperation`으로 복사한 파일은 탐색기에서 정상 취소됐다. 복사 직전 콜백은 연결한 작업에만 적용됐다. 사후 콜백에서 거부하더라도 이미 최종 이름으로 생성된 파일은 남았다. Blink의 반영 전 검증 방식은 유지한다.
 
+0.1.3의 [Windows Sandbox 자동 시험](explorer-sandbox.md)은 탐색기 입력, 연동 해제·재등록, 설치 경로 변경과 파일 보호를 검사한다. 일반 복사와 볼륨 간 이동에서 같은 이름의 항목을 발견하면 원본과 대상 정보를 표시하고, 선택하는 동안 같은 작업의 다른 파일을 계속 처리한다.
+
 ## 기본 복사와 이동 전환
 
 같은 로컬 폴더에 `blink-copy.exe`와 `blink_copy_shell.dll`을 둔다. Saetta의 **붙여넣기 및 끌기**를 먼저 끈다. Blink Copy의 설정을 바꾸면 현재 사용자에게 즉시 적용된다. 원래 위치에서 연동을 끈 뒤 파일을 옮기거나 삭제한다. 명령줄에서는 `blink-copy.exe default-copy enable`, `disable`, `status`로 변경하거나 확인한다.
 
-[등록 코드](../src/default_copy.rs)는 현재 사용자의 COM 클래스와 `Directory` 및 `Drive`의 `DragDropHandlers`에만 등록한다. 기존 등록 정보가 다른 설치에 속하거나 일부만 남아 있으면 중단한다. 레지스트리 트랜잭션을 지원하지 않는 경우에만 [직접 변경과 실패 시 역순 복구](../src/default_copy/direct.rs)를 사용한다. 탐색기가 DLL을 계속 보유할 수 있어 실행 직전에도 등록 경로와 소유자를 확인한다.
+[등록 코드](../src/default_copy.rs)는 현재 사용자의 COM 클래스와 `Directory` 및 `Drive`의 `DragDropHandlers`에만 등록한다. 기존 등록 정보가 다른 설치에 속하거나 일부만 남아 있으면 중단한다. 레지스트리 트랜잭션을 지원하지 않는 경우에만 [직접 변경과 실패 시 역순 복구](../src/default_copy/direct.rs)를 사용한다. 탐색기가 DLL을 계속 보유할 수 있어 명령 제시 전과 실행 직전에 [같은 등록 검사](../src/shell/registration.rs)를 실행한다. COM 클래스 소유자, 스레딩 모델, DLL 경로와 두 핸들러를 포함한 네 키가 일치해야 한다.
 
-[셸 확장](../src/drop_handler.rs)은 탐색기가 전달한 대상과 [파일 목록](../src/drop_handler/data.rs)을 읽는다. 기본 명령이 복사 또는 이동이고 원본의 허용 동작과 일치할 때만 Blink 명령을 제시한다. 이동을 허용하려면 [셸 항목 목록](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/ns-shlobj_core-cida)과 파일 경로 목록의 수, 순서, 경로가 일치해야 한다. 원본과 같은 폴더, 링크 동작, 지원하지 않는 형식 등은 탐색기에 맡긴다. 명령이 실행되면 [익명 메모리 매핑](../src/drop_handler/launch.rs)으로 요청을 EXE에 전달한다. 상주 에이전트와 키보드 훅은 사용하지 않는다.
+[셸 확장](../src/drop_handler.rs)은 탐색기가 전달한 대상과 [파일 목록](../src/drop_handler/data.rs)을 읽는다. 기본 명령이 복사 또는 이동이고 원본의 허용 동작과 일치할 때만 Blink 명령을 제시한다. 이동을 허용하려면 [셸 항목 목록](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/ns-shlobj_core-cida)과 파일 경로 목록의 수, 순서, 경로가 일치해야 한다. 원본과 같은 폴더, 원본이나 대상 상위의 정션·심볼릭 링크, 링크 동작, 지원하지 않는 형식 등은 탐색기에 맡긴다. 명령이 실행되면 [익명 메모리 매핑](../src/drop_handler/launch.rs)으로 요청을 EXE에 전달한다. 상주 에이전트와 키보드 훅은 사용하지 않는다.
 
 이동 후보는 대상 폴더와 원본의 부모 폴더를 열어 볼륨 일련번호를 비교한다. 모든 원본의 볼륨이 대상과 다르다고 확인할 때만 이동을 인수한다. 같은 볼륨이 하나라도 섞이거나 판별할 수 없으면 전체 이동을 탐색기에 맡긴다. 이때 Ctrl을 누른 채 끌어 명시적으로 복사를 선택할 수 있지만 잘라낸 항목을 임의로 복사하지 않는다.
 

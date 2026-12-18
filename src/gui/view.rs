@@ -135,6 +135,7 @@ pub(super) fn status(s: &Snapshot) -> &'static str {
         Status::Queued if s.identifying => "선택 확인 중",
         Status::Queued => "대기 중",
         Status::Running if !s.totals_known => "원본 확인 중",
+        Status::Running if s.verifying => "검증 중",
         Status::Running if s.request.operation == crate::transfer::Operation::Move => "이동 중",
         Status::Running => "복사 중",
         Status::Paused => "일시정지",
@@ -452,7 +453,7 @@ pub(super) fn job(
     if queue.len() > 1 {
         let waiting_elsewhere = queue
             .iter()
-            .any(|j| j.id != s.id && j.status == Status::Waiting);
+            .any(|j| j.id != s.id && (j.conflict.is_some() || j.status == Status::Waiting));
         ui.place(
             Selector,
             20,
@@ -464,9 +465,6 @@ pub(super) fn job(
             ui.place(WaitingJob, 332, y, 96, 34);
         }
         y += 46;
-    }
-    if let Some((_, c)) = &s.conflict {
-        return compare(ui, c, y);
     }
     let pct = position(s);
     let done = s.status.is_finished();
@@ -527,6 +525,9 @@ pub(super) fn job(
     ui.text(DurationLabel, &duration);
     ui.place(DurationLabel, 316, y + 26, 112, 24);
     let mut top = y + 56;
+    if let Some((_, c)) = &s.conflict {
+        return compare(ui, c, top);
+    }
     if s.failed > 0 || s.skipped > 0 {
         ui.text(
             Results,

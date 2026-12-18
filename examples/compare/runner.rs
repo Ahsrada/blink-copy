@@ -1,5 +1,8 @@
 //! Shared file sizes and completion rules for flat and cross-volume benchmarks.
+#[path = "../common/pinned.rs"]
+mod pinned;
 use crate::common::{Result, SOURCE};
+pub(crate) use pinned::Binary;
 use std::{
     env,
     fs::{self, File},
@@ -22,24 +25,49 @@ pub(crate) enum Engine {
 pub(crate) struct Tools {
     saetta: PathBuf,
     history: PathBuf,
-    blink: PathBuf,
+    pub blink: Binary,
 }
 
 impl Tools {
-    pub(crate) fn locate(bin_dir: &Path) -> Result<Self> {
+    pub(crate) fn locate(baseline: Option<PathBuf>) -> Result<Self> {
         let local = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?);
         let tools = Self {
-            blink: bin_dir.join("blink-copy.exe"),
+            blink: Binary::load(
+                if baseline.is_some() {
+                    "baseline"
+                } else {
+                    "current"
+                },
+                baseline,
+            )?,
             saetta: local.join("Microsoft/WindowsApps/Saetta.exe"),
             history: local.join(
                 "Packages/WumingDev.SaettaFastFileCopy_k4ca12ffk73qa/LocalState/history.jsonl",
             ),
         };
-        for path in [&tools.blink, &tools.saetta, &tools.history] {
+        for path in [&tools.saetta, &tools.history] {
             // The Saetta app execution alias is a Windows reparse point.
             fs::symlink_metadata(path).map_err(|e| format!("{}  {e}", path.display()))?;
         }
         Ok(tools)
+    }
+}
+
+impl Binary {
+    pub(crate) fn create_log(&self, csv: &Path) -> Result<File> {
+        // Keep the timing CSV schema readable by the existing summary scripts.
+        let log = File::create_new(csv)?;
+        let metadata = File::create_new(csv.with_extension("blink.json"))?;
+        serde_json::to_writer_pretty(
+            &metadata,
+            &serde_json::json!({
+                "build": self.label,
+                "exe": self.path.to_str().ok_or("Non-Unicode executable path")?,
+                "exe_blake3": self.hash.to_hex().as_str(),
+            }),
+        )?;
+        metadata.sync_all()?;
+        Ok(log)
     }
 }
 
@@ -108,7 +136,7 @@ pub(crate) fn execute(
             cmd
         }
         Engine::Blink => {
-            let mut cmd = Command::new(&tools.blink);
+            let mut cmd = Command::new(&tools.blink.path);
             cmd.arg("copy").arg(source).arg(dest);
             cmd
         }

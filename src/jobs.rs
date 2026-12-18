@@ -52,6 +52,7 @@ pub struct Snapshot {
     pub files: u64,
     pub bytes: u64,
     pub current_bytes: u64,
+    pub verifying: bool,
     pub total_files: u64,
     pub total_bytes: u64,
     pub skipped: u64,
@@ -136,14 +137,12 @@ struct State {
 
 impl State {
     fn transition(&mut self, next: Status, progress: &Progress) {
-        let transferred = progress
-            .bytes
-            .load(Relaxed)
-            .saturating_add(progress.current_bytes.load(Relaxed));
+        let (bytes, current) = progress.byte_counts();
+        let transferred = bytes.saturating_add(current);
         self.meter
             .set_running(next == Status::Running, Instant::now(), transferred);
         self.status = next;
-        if next != Status::Waiting {
+        if next.is_finished() || next == Status::Cancelling {
             // On cancellation this disconnects the conflict waiter immediately.
             self.prompt = None;
         }
@@ -173,12 +172,12 @@ impl Job {
         // Never hold the state lock across pause, I/O, or a user decision.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.progress.check()?;
-            transfer::run_checked(
+            transfer::run_resolved(
                 &self.request,
                 &self.progress,
                 self.retry.as_ref(),
                 Some(selection),
-                |conflict| self.ask(conflict),
+                self,
                 changed,
             )
         }))
@@ -214,38 +213,6 @@ impl Job {
         state.transition(status, &self.progress);
     }
 
-    fn ask(&self, conflict: &Conflict) -> io::Result<Decision> {
-        let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "작업을 취소했습니다.");
-        let response = loop {
-            self.progress.check()?;
-            let mut state = self.state.lock().unwrap();
-            match state.status {
-                Status::Paused => continue, // paused between check and lock
-                Status::Running => {}
-                _ => return Err(interrupted()),
-            }
-            let (reply, response) = mpsc::channel();
-            state.token += 1;
-            state.prompt = Some(Prompt {
-                conflict: conflict.clone(),
-                reply,
-            });
-            state.transition(Status::Waiting, &self.progress);
-            break response;
-        };
-        loop {
-            // Also observe cancellation set directly by a console handler.
-            match response.recv_timeout(Duration::from_millis(100)) {
-                Ok(decision) => {
-                    self.progress.check()?;
-                    return Ok(decision);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) if !self.progress.cancelled.load(Relaxed) => {}
-                Err(_) => return Err(interrupted()),
-            }
-        }
-    }
-
     fn cancel(&self) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.status.is_finished() || state.status == Status::Cancelling {
@@ -264,8 +231,7 @@ impl Job {
     fn snapshot(&self) -> Snapshot {
         let mut state = self.state.lock().unwrap();
         let progress = &self.progress;
-        let bytes = progress.bytes.load(Relaxed);
-        let current_bytes = progress.current_bytes.load(Relaxed);
+        let (bytes, current_bytes) = progress.byte_counts();
         let totals_known = progress.totals_known.load(Acquire);
         let total_bytes = progress.total_bytes.load(Relaxed);
         let skipped_bytes = progress.skipped_bytes.load(Relaxed);
@@ -286,6 +252,7 @@ impl Job {
             files: progress.files.load(Relaxed),
             bytes,
             current_bytes,
+            verifying: progress.verifying.load(Relaxed),
             total_files: progress.total_files.load(Relaxed),
             total_bytes,
             totals_known,
@@ -308,6 +275,36 @@ impl Job {
             retryable: state.status == Status::Failed
                 && !state.retried
                 && progress.retry.get().is_some(),
+        }
+    }
+}
+
+impl transfer::Resolver for &Job {
+    fn ask(&mut self, conflict: &Conflict) -> io::Result<transfer::Reply> {
+        let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "작업을 취소했습니다.");
+        loop {
+            self.progress.check()?;
+            let mut state = self.state.lock().unwrap();
+            match state.status {
+                Status::Paused => continue, // paused between check and lock
+                Status::Running => {}
+                _ => return Err(interrupted()),
+            }
+            let (reply, response) = mpsc::channel();
+            state.token += 1;
+            state.prompt = Some(Prompt {
+                conflict: conflict.clone(),
+                reply,
+            });
+            return Ok(transfer::Reply::Pending(response));
+        }
+    }
+
+    fn idle(&self) {
+        let mut state = self.state.lock().unwrap();
+        // An answer or cancellation can race the final poll.
+        if state.prompt.is_some() && state.status == Status::Running {
+            state.transition(Status::Waiting, &self.progress);
         }
     }
 }
@@ -474,7 +471,9 @@ impl Queue {
             return false;
         };
         let sent = prompt.reply.send(decision).is_ok();
-        state.transition(Status::Running, &job.progress);
+        if state.status == Status::Waiting {
+            state.transition(Status::Running, &job.progress);
+        }
         sent
     }
 
@@ -527,6 +526,9 @@ impl Drop for Queue {
         }
     }
 }
+
+#[cfg(test)]
+mod volume_tests;
 
 #[cfg(test)]
 mod tests {
@@ -625,6 +627,242 @@ mod tests {
                 "expected {expected:?}, got {snapshot:?}"
             );
             thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_visible_prompt_does_not_stop_the_worker_or_reset_the_meter() {
+        let dir = Fixture::new();
+        let (tx, rx) = mpsc::channel();
+        let (resume, gate) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(gate));
+        let mut queue = Queue::new(move || {
+            let gate = gate.clone();
+            let tx = tx.clone();
+            move |event| {
+                if let transfer::Change::Published { target, .. } = event
+                    && target.ends_with("new")
+                {
+                    tx.send(()).unwrap();
+                    gate.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+                }
+            }
+        })
+        .unwrap();
+        let id = queue.enqueue(dir.request(&["one", "two", "new"]));
+        rx.recv_timeout(TIMEOUT).unwrap();
+        let s = queue.snapshot(id).unwrap();
+        assert_eq!(
+            (s.status, s.files, s.bytes, s.total_files),
+            (Status::Running, 1, 5, 3)
+        );
+        assert_eq!(fs::read(dir.0.join("dest/new")).unwrap(), b"input");
+        let (token, c) = s.conflict.unwrap();
+        assert!(c.source.ends_with("one"));
+        assert!(fs::write(&c.source, b"edit").is_err());
+        assert!(fs::write(&c.target, b"edit").is_err());
+        assert!(queue.set_paused(id, true));
+        assert_eq!(queue.snapshot(id).unwrap().conflict.unwrap().0, token);
+        assert!(queue.decide(
+            id,
+            token,
+            Decision {
+                action: Policy::Overwrite,
+                all: false
+            }
+        ));
+        assert_eq!(queue.snapshot(id).unwrap().status, Status::Paused);
+        resume.send(()).unwrap();
+        assert!(queue.set_paused(id, false));
+        let s = wait(&queue, id, Status::Waiting);
+        assert_eq!((s.files, s.bytes), (2, 10));
+        let (next, c) = s.conflict.unwrap();
+        assert!(c.source.ends_with("two"));
+        assert!(queue.decide(
+            id,
+            next,
+            Decision {
+                action: Policy::Skip,
+                all: false
+            }
+        ));
+        let s = wait(&queue, id, Status::Completed);
+        assert_eq!((s.files, s.skipped, s.skipped_bytes), (2, 1, 5));
+        assert_eq!(fs::read(dir.0.join("dest/one")).unwrap(), b"input");
+        assert_eq!(fs::read(dir.0.join("dest/two")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn non_destructive_answers_survive_a_changed_or_vanished_target() {
+        for action in [Policy::Skip, Policy::KeepBoth] {
+            let dir = Fixture::new();
+            let mut queue = test_queue();
+            let id = queue.enqueue(dir.request(&["one", "two", "new"]));
+            let (token, _) = wait(&queue, id, Status::Waiting).conflict.unwrap();
+            fs::rename(dir.0.join("dest/one"), dir.0.join("old")).unwrap();
+            fs::write(dir.0.join("dest/two"), b"changed").unwrap();
+            assert!(queue.decide(id, token, Decision { action, all: true }));
+            let done = wait(&queue, id, Status::Completed);
+            assert_eq!(done.files + done.skipped, 3);
+            assert!(!dir.0.join("dest/one").exists());
+            assert_eq!(fs::read(dir.0.join("dest/two")).unwrap(), b"changed");
+            assert_eq!(fs::read(dir.0.join("old")).unwrap(), b"keep");
+            for name in ["one (2)", "two (2)"] {
+                assert_eq!(
+                    dir.0.join("dest").join(name).exists(),
+                    action == Policy::KeepBoth
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deferred_conflicts_recheck_both_paths_before_overwrite_all() {
+        for changed in ["one", "dest/one", "two", "dest/two"] {
+            let dir = Fixture::new();
+            let mut queue = test_queue();
+            let id = queue.enqueue(dir.request(&["one", "two", "new"]));
+            let s = wait(&queue, id, Status::Waiting);
+            assert_eq!(s.files, 1);
+            let path = dir.0.join(changed);
+            fs::rename(&path, dir.0.join("old")).unwrap();
+            fs::write(&path, b"new object").unwrap();
+            assert!(queue.decide(
+                id,
+                s.conflict.unwrap().0,
+                Decision {
+                    action: Policy::Overwrite,
+                    all: true
+                }
+            ));
+            if changed == "dest/two" {
+                let (token, c) = wait(&queue, id, Status::Waiting).conflict.unwrap();
+                assert!(c.protected.is_some());
+                assert!(queue.decide(
+                    id,
+                    token,
+                    Decision {
+                        action: Policy::Skip,
+                        all: false
+                    }
+                ));
+                assert_eq!(wait(&queue, id, Status::Completed).skipped, 1);
+            } else {
+                assert!(wait(&queue, id, Status::Failed).conflict.is_none());
+            }
+            assert_eq!(fs::read(&path).unwrap(), b"new object");
+            assert_eq!(fs::read(dir.0.join("dest/new")).unwrap(), b"input");
+        }
+    }
+
+    #[test]
+    fn merged_folder_processes_siblings_before_a_child_decision_and_keeps_skipped_sources() {
+        for operation in [Operation::Copy, Operation::Move] {
+            let dir = Fixture::new();
+            for name in ["tree", "dest/tree"] {
+                fs::create_dir(dir.0.join(name)).unwrap();
+                fs::write(dir.0.join(name).join("a"), name.as_bytes()).unwrap();
+            }
+            fs::write(dir.0.join("tree/b"), b"unrelated").unwrap();
+            let mut req = dir.request(&["tree", "new"]);
+            req.operation = operation;
+            let mut queue = test_queue();
+            let id = queue.enqueue(req);
+            let s = wait(&queue, id, Status::Waiting);
+            assert_eq!(s.files, 1);
+            assert!(queue.decide(
+                id,
+                s.conflict.unwrap().0,
+                Decision {
+                    action: Policy::Overwrite,
+                    all: false
+                }
+            ));
+            let s = wait(&queue, id, Status::Waiting);
+            assert_eq!(s.files, 2);
+            assert_eq!(fs::read(dir.0.join("dest/tree/b")).unwrap(), b"unrelated");
+            let (token, c) = s.conflict.unwrap();
+            assert!(c.source.ends_with("tree/a"));
+            assert!(queue.decide(
+                id,
+                token,
+                Decision {
+                    action: Policy::Skip,
+                    all: false
+                }
+            ));
+            let s = wait(&queue, id, Status::Completed);
+            assert_eq!((s.files, s.skipped, s.total_files), (2, 1, 3));
+            assert_eq!(fs::read(dir.0.join("tree/a")).unwrap(), b"tree");
+            assert_eq!(fs::read(dir.0.join("dest/tree/a")).unwrap(), b"dest/tree");
+            assert_eq!(dir.0.join("tree/b").exists(), operation == Operation::Copy);
+        }
+    }
+
+    #[test]
+    fn overwrite_all_finishes_each_deferred_directory_before_opening_its_sibling() {
+        let dir = Fixture::new();
+        let mut req = dir.request(&["one"]);
+        for n in 0..32 {
+            let name = format!("tree{n}");
+            let source = dir.0.join(&name);
+            fs::create_dir(&source).unwrap();
+            fs::create_dir(req.destination.join(name)).unwrap();
+            fs::write(source.join("child"), b"data").unwrap();
+            req.sources.push(source);
+        }
+        let mut queue = Queue::new(|| {
+            let mut last = None::<PathBuf>;
+            move |event| {
+                if let transfer::Change::Published {
+                    target,
+                    directory: true,
+                    ..
+                } = event
+                    && let Some(previous) = last.replace(target.to_owned())
+                {
+                    assert!(previous.join("child").is_file());
+                }
+            }
+        })
+        .unwrap();
+        let id = queue.enqueue(req);
+        let s = wait(&queue, id, Status::Waiting);
+        assert_eq!(s.files, 0);
+        assert!(queue.decide(
+            id,
+            s.conflict.unwrap().0,
+            Decision {
+                action: Policy::Overwrite,
+                all: true
+            }
+        ));
+        assert_eq!(wait(&queue, id, Status::Completed).files, 33);
+    }
+
+    #[test]
+    fn cancelled_prompt_drops_guards_and_never_publishes_deferred_files() {
+        let dir = Fixture::new();
+        let mut queue = test_queue();
+        let id = queue.enqueue(dir.request(&["one", "two", "new"]));
+        let s = wait(&queue, id, Status::Waiting);
+        assert_eq!(s.files, 1);
+        assert!(queue.cancel(id));
+        assert!(!queue.decide(
+            id,
+            s.conflict.unwrap().0,
+            Decision {
+                action: Policy::Overwrite,
+                all: true
+            }
+        ));
+        let result = wait(&queue, id, Status::Cancelled);
+        assert_eq!(result.files, 1);
+        assert!(result.conflict.is_none());
+        for name in ["one", "two"] {
+            let path = dir.0.join("dest").join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"keep");
+            fs::write(path, b"unlocked").unwrap();
         }
     }
 

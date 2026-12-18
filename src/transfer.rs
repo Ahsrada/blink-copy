@@ -1,6 +1,13 @@
 //! Explicit copy/move operations. Ordinary, conflict-free copies keep the bounded pipeline.
+#[path = "transfer/conflicts.rs"]
+mod conflicts;
+use conflicts::{Conflicts, Item, Work};
+pub(crate) use conflicts::{Reply, Resolver};
 #[path = "transfer/fsops.rs"]
 pub(crate) mod fsops;
+#[cfg(test)]
+#[path = "transfer/selection_tests.rs"]
+mod selection_tests;
 #[path = "transfer/staged.rs"]
 mod staged;
 #[cfg(test)]
@@ -87,6 +94,24 @@ fn inspect(path: &Path) -> io::Result<(FileId, Metadata)> {
     Ok((win32::handle_id(&file)?, meta))
 }
 
+// Traversal handles may have closed during a conflict wait or delayed move.
+// Reopen both parent chains from the root without following reparse points.
+fn pin_parents(parents: [&Path; 2]) -> io::Result<Vec<File>> {
+    let mut guards = Vec::new();
+    for parent in parents {
+        for dir in parent
+            .ancestors()
+            .filter(|d| d.parent().is_some())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            guards.push(copy::pin_destination(dir)?);
+        }
+    }
+    Ok(guards)
+}
+
 // The user can choose multiple roots. Validate the entire selection before
 // starting any writes, including nested selections and destinations via aliases.
 struct Root {
@@ -102,6 +127,7 @@ struct Root {
 #[derive(PartialEq, Eq)]
 struct Selected {
     id: FileId,
+    directory: bool,
     len: u64,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -111,6 +137,7 @@ impl Selected {
     fn new(id: FileId, m: &Metadata) -> Self {
         Self {
             id,
+            directory: m.is_dir(),
             len: m.len(),
             modified: m.modified().ok(),
             created: m.created().ok(),
@@ -204,7 +231,7 @@ fn plan(
         .collect::<io::Result<HashSet<_>>>()?;
     let mut roots = Vec::new();
     let mut ids = HashSet::new();
-    let mut names = HashSet::new();
+    let mut names = std::collections::BTreeSet::new();
     let mut existing = HashSet::new();
     for input in &req.sources {
         state.check()?;
@@ -241,7 +268,7 @@ fn plan(
             }
         }
         if !matches!(req.policy, Policy::KeepBoth | Policy::Ask)
-            && !names.insert(name.to_string_lossy().to_lowercase())
+            && !names.insert(copy::Name::of(name))
         {
             return Err(issue(
                 ErrorKind::AlreadyExists,
@@ -280,7 +307,9 @@ fn plan(
             bytes,
         });
     }
+    let mut previous = None;
     for root in &roots {
+        state.check()?;
         if existing.contains(&root.source.id) {
             return Err(issue(
                 ErrorKind::InvalidInput,
@@ -288,6 +317,10 @@ fn plan(
                 "다른 선택 항목이 이 원본을 덮어쓸 수 있습니다.",
             ));
         }
+        if previous == root.path.parent() {
+            continue;
+        }
+        previous = root.path.parent();
         for ancestor in root.path.ancestors().skip(1) {
             let parent_id = win32::file_id(ancestor)?;
             if ids.contains(&parent_id) || existing.contains(&parent_id) {
@@ -373,13 +406,17 @@ struct Job<'a, F> {
     published: HashSet<FileId>,
 }
 
-impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
-    fn existing(&self, path: &Path, directory: bool, root: Option<&Root>) -> io::Result<Existing> {
+impl<F: Resolver> Job<'_, F> {
+    fn existing(
+        &self,
+        path: &Path,
+        directory: bool,
+        root: Option<&Root>,
+        prepare: bool,
+    ) -> io::Result<Existing> {
         let sharing =
             FILE_SHARE_READ | FILE_SHARE_DELETE | if directory { FILE_SHARE_WRITE } else { 0 };
-        let (file, id, meta) = if matches!(self.policy, Policy::Ask | Policy::Overwrite)
-            && let Ok((pin, meta)) = copy::pin(path, sharing)
-        {
+        let (file, id, meta) = if prepare && let Ok((pin, meta)) = copy::pin(path, sharing) {
             let id = win32::handle_id(&pin)?;
             (Some(pin), id, meta)
         } else {
@@ -399,6 +436,8 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         {
             Err("대상의 읽기 전용 속성 또는 하드링크를 확인할 수 없거나 교체가 제한됩니다.")
         } else if let Some(pin) = file {
+            #[cfg(test)]
+            tests::PREPARED.set(tests::PREPARED.get() + 1);
             (!directory)
                 .then(|| verify::pin_replacement(path))
                 .transpose()
@@ -414,197 +453,411 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         Ok(Existing { id, meta, approval })
     }
 
-    fn decide(
-        &mut self,
-        src: &Path,
-        target: &Path,
-        source: &Metadata,
-        target_info: &Existing,
-    ) -> io::Result<Policy> {
-        let existing = &target_info.meta;
-        let decision = (self.ask)(&Conflict {
-            source: src.to_path_buf(),
-            target: target.to_path_buf(),
-            source_bytes: source.len(),
-            target_bytes: existing.len(),
-            source_modified: source.modified().ok(),
-            target_modified: existing.modified().ok(),
-            source_dir: source.is_dir(),
-            target_dir: existing.is_dir(),
-            protected: target_info.approval.as_ref().err().copied(),
-        })?;
-        self.state.check()?;
-        if decision.all {
-            self.policy = decision.action;
+    // Only a flat selection of independent new files can bypass per-item
+    // conflict resolution. Keep source and destination parents pinned until
+    // all workers finish, including on cancellation and partial failure.
+    fn batch(&mut self, roots: &[Root]) -> io::Result<usize> {
+        if self.req.operation != Operation::Copy || self.req.verify || roots.len() < copy::BATCH_MIN
+        {
+            return Ok(0);
         }
-        Ok(decision.action)
+        let parent = roots[0].path.parent().unwrap();
+        let mut names = std::collections::BTreeSet::new();
+        for root in roots {
+            if root.source.directory
+                || root.bytes > copy::SMALL_LIMIT
+                || root.target.is_some()
+                || root.path.parent() != Some(parent)
+                || !names.insert(copy::Name::of(root.path.file_name().unwrap()))
+            {
+                return Ok(0);
+            }
+        }
+        let dest = &self.destination.path;
+        let Ok(_parents) = pin_parents([parent, dest]) else {
+            return Ok(0);
+        };
+        if win32::file_id(dest)? != self.destination.id {
+            return Err(issue(
+                ErrorKind::InvalidData,
+                dest,
+                "대상 폴더가 변경되었습니다.",
+            ));
+        }
+        let submitted = self.destination.copy_selection(
+            roots.len(),
+            self.state,
+            |index| {
+                let root = &roots[index];
+                let source = &root.path;
+                let target = dest.join(source.file_name().unwrap());
+                match fs::symlink_metadata(&target) {
+                    Ok(_) => return Ok(None),
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(issue(e.kind(), &target, &e.to_string())),
+                }
+                let (pin, info) = copy::pin(source, FILE_SHARE_READ).inspect_err(|e| {
+                    self.state
+                        .remember_failure(source, &target, Some(root.source.id), None, e);
+                })?;
+                if Selected::new(win32::handle_id(&pin)?, &info) != root.source {
+                    return Err(issue(
+                        ErrorKind::InvalidData,
+                        source,
+                        "선택한 원본이 변경되었습니다.",
+                    ));
+                }
+                Ok(Some((source.clone(), pin, info.len())))
+            },
+            |source, target| {
+                (self.changed)(Change::Published {
+                    source,
+                    target,
+                    directory: false,
+                    replaced: false,
+                    renamed: false,
+                })
+            },
+        )?;
+        // A late collision falls back to the ordinary resolver. Already
+        // published files must remain protected from subsequent overwrites.
+        if submitted < roots.len() {
+            for root in &roots[..submitted] {
+                self.published
+                    .insert(win32::file_id(&dest.join(root.path.file_name().unwrap()))?);
+            }
+        }
+        Ok(submitted)
     }
 
-    fn transfer_root(&mut self, root: &Root) -> io::Result<()> {
-        let dest = &self.destination.path;
-        let mut stack = Vec::new();
-        let mut current = Some((root.path.clone(), dest.to_owned(), Some(root)));
-        while let Some((src, parent, selection)) = current.take() {
+    fn transfer(&mut self, roots: &[Root]) -> io::Result<()> {
+        let first = self.batch(roots)?;
+        let mut roots = roots[first..].iter();
+        let mut stack = Vec::<Frame>::new();
+        let mut conflicts = Conflicts::default();
+        let mut preserve = HashSet::new();
+        let mut directories = Vec::new();
+        loop {
+            let idle = stack.is_empty() && roots.len() == 0;
+            let work = if (stack.is_empty() || !conflicts.directory_next())
+                && let Some(work) = conflicts.next(idle, &self.ask, self.state)?
+            {
+                work
+            } else if let Some(frame) = stack.last_mut() {
+                let Some(entry) = frame.entries.next() else {
+                    stack.pop();
+                    continue;
+                };
+                Item {
+                    source: entry?.path(),
+                    parent: frame.target.clone(),
+                    root: None,
+                }
+                .into()
+            } else if let Some(root) = roots.next() {
+                Item {
+                    source: root.path.clone(),
+                    parent: self.destination.path.clone(),
+                    root: Some(root),
+                }
+                .into()
+            } else {
+                break;
+            };
+            // A cancellation after the final publication cannot undo it.
             self.state.check()?;
-            let (id, meta) = inspect(&src)?;
-            if selection.is_some_and(|r| r.source != Selected::new(id, &meta)) {
-                return Err(issue(
-                    ErrorKind::InvalidData,
-                    &src,
-                    "선택한 원본이 변경되었습니다.",
-                ));
-            }
-            let natural = parent.join(src.file_name().ok_or_else(|| Error::other("잘못된 이름"))?);
-            let mut target = natural.clone();
-            let mut suffix = 1;
-            let mut keep_both = false;
-            // Keep the exact source shown to the user pinned until publication,
-            // even if a numbered target has to be tried more than once.
-            let mut consent_source = None;
-            loop {
-                self.state.check()?;
-                let mut approved = None;
-                match fs::symlink_metadata(&target) {
-                    Ok(_) if keep_both => {
-                        suffix += 1;
-                        target = numbered(&natural, suffix, meta.is_dir());
-                        continue;
+            let mut frame = match self.transfer_item(work, &mut conflicts, &mut preserve) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => continue,
+                Err(e) => {
+                    let mut message = e.to_string();
+                    if roots.len() > 0 {
+                        message.push_str(&format!(
+                            " · 이후 선택 항목 {}개는 시작하지 않았습니다.",
+                            roots.len()
+                        ));
                     }
-                    Ok(_) => {
-                        let existing = self.existing(&target, meta.is_dir(), selection)?;
-                        if existing.id == id {
+                    if !self.pending.is_empty() && self.req.operation == Operation::Move {
+                        message.push_str(" · 반영된 사본과 삭제 대기 중인 원본은 보존했습니다.");
+                    }
+                    return Err(Error::new(e.kind(), message));
+                }
+            };
+            if frame.planned_copy {
+                self.destination.copy_contents(
+                    (
+                        frame.entries,
+                        frame.target,
+                        frame.source_guard,
+                        frame.target_guard,
+                    ),
+                    self.state,
+                )?;
+            } else {
+                if let Some(removal) = frame.removal.take() {
+                    directories.push(removal);
+                }
+                stack.push(frame);
+            }
+        }
+        // A deferred child may finish long after its parent's iterator.
+        // Reverse creation order still puts children before their parents.
+        self.pending.extend(
+            directories
+                .into_iter()
+                .rev()
+                .filter(|d| !preserve.contains(&d.source)),
+        );
+        Ok(())
+    }
+
+    fn skip(
+        &self,
+        src: &Path,
+        root: Option<&Root>,
+        preserve: &mut HashSet<PathBuf>,
+    ) -> io::Result<()> {
+        let (skipped, size) = if let Some(root) = root {
+            (root.files, root.bytes)
+        } else {
+            count(src, self.state)?
+        };
+        self.state.skipped_bytes.fetch_add(size, Relaxed);
+        self.state.skipped.fetch_add(skipped.max(1), Relaxed);
+        if self.req.operation == Operation::Move && root.is_none() {
+            preserve.extend(src.ancestors().skip(1).map(Path::to_owned));
+        }
+        Ok(())
+    }
+
+    fn transfer_item<'r>(
+        &mut self,
+        work: Work<'r>,
+        conflicts: &mut Conflicts<'r>,
+        preserve: &mut HashSet<PathBuf>,
+    ) -> io::Result<Option<Frame>> {
+        let Work {
+            item:
+                Item {
+                    source: src,
+                    parent,
+                    root: selection,
+                },
+            mut consent,
+            guards,
+            expected,
+        } = work;
+        let (id, meta) = inspect(&src)?;
+        let source = Selected::new(id, &meta);
+        if selection.is_some_and(|r| r.source != source)
+            || expected
+                .as_ref()
+                .is_some_and(|(original, _)| *original != source)
+        {
+            return Err(issue(
+                ErrorKind::InvalidData,
+                &src,
+                "선택한 원본이 변경되었습니다.",
+            ));
+        }
+        let natural = parent.join(src.file_name().ok_or_else(|| Error::other("잘못된 이름"))?);
+        // Neither non-destructive answer depends on the old target still
+        // being present. Never grant replacement consent to its successor.
+        let mut keep_both = false;
+        if let Some(answer) = &consent {
+            if answer.decision.all {
+                self.policy = answer.decision.action;
+            }
+            match answer.decision.action {
+                Policy::Skip => {
+                    self.skip(&src, selection, preserve)?;
+                    return Ok(None);
+                }
+                Policy::KeepBoth => keep_both = true,
+                _ => {}
+            }
+        }
+        let mut suffix = if keep_both { 2 } else { 1 };
+        let mut target = if keep_both {
+            numbered(&natural, suffix, meta.is_dir())
+        } else {
+            natural.clone()
+        };
+        // Keep the exact source shown to the user pinned until publication,
+        // even if a numbered target has to be tried more than once.
+        let mut _consent_source = None;
+        loop {
+            self.state.check()?;
+            let mut approved = None;
+            match fs::symlink_metadata(&target) {
+                Ok(_) if keep_both => {
+                    suffix += 1;
+                    target = numbered(&natural, suffix, meta.is_dir());
+                    continue;
+                }
+                Ok(_) => {
+                    let waiting =
+                        conflicts.busy() || (expected.is_none() && conflicts.directory_next());
+                    let (existing, mut decision) = if let Some(answer) = consent.take() {
+                        _consent_source = Some(answer.source);
+                        if target_stamp(&target)?.as_ref() != expected.as_ref().map(|(_, t)| t) {
+                            return Err(issue(
+                                ErrorKind::InvalidData,
+                                &target,
+                                "확인 중 대상이 변경되었습니다.",
+                            ));
+                        }
+                        (answer.existing, Some(answer.decision))
+                    } else {
+                        // An unshown collision needs only an identity stamp.
+                        // Acquire replacement locks when it can be decided.
+                        let prepare = self.policy == Policy::Overwrite
+                            || (self.policy == Policy::Ask && !waiting);
+                        let mut existing =
+                            self.existing(&target, meta.is_dir(), selection, prepare)?;
+                        if expected
+                            .as_ref()
+                            .is_some_and(|(_, t)| *t != Selected::new(existing.id, &existing.meta))
+                        {
+                            existing.approval = Err("대기 중 대상이 변경되어 덮어쓸 수 없습니다.");
+                        }
+                        (existing, None)
+                    };
+                    if existing.id == id {
+                        return Err(issue(
+                            ErrorKind::AlreadyExists,
+                            &target,
+                            "원본과 대상이 같습니다.",
+                        ));
+                    }
+                    let ask = self.policy == Policy::Ask
+                        || (self.req.policy == Policy::Ask
+                            && self.policy == Policy::Overwrite
+                            && existing.approval.is_err());
+                    if decision.is_none() && ask {
+                        let item = || Item {
+                            source: src.clone(),
+                            parent: parent.clone(),
+                            root: selection,
+                        };
+                        if waiting {
+                            conflicts.defer(item(), source, existing, None)?;
+                            return Ok(None);
+                        }
+                        let (guard, displayed) = copy::pin(
+                            &src,
+                            FILE_SHARE_READ
+                                | FILE_SHARE_DELETE
+                                | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
+                        )?;
+                        if Selected::new(win32::handle_id(&guard)?, &displayed) != source {
+                            return Err(issue(
+                                ErrorKind::InvalidData,
+                                &src,
+                                "확인할 원본이 바뀌었습니다.",
+                            ));
+                        }
+                        let reply = self.ask.ask(&Conflict {
+                            source: src.clone(),
+                            target: target.clone(),
+                            source_bytes: displayed.len(),
+                            target_bytes: existing.meta.len(),
+                            source_modified: displayed.modified().ok(),
+                            target_modified: existing.meta.modified().ok(),
+                            source_dir: displayed.is_dir(),
+                            target_dir: existing.meta.is_dir(),
+                            protected: existing.approval.as_ref().err().copied(),
+                        })?;
+                        self.state.check()?;
+                        match reply {
+                            Reply::Ready(d) => {
+                                _consent_source = Some(guard);
+                                decision = Some(d);
+                            }
+                            Reply::Pending(rx) => {
+                                conflicts.defer(item(), source, existing, Some((guard, rx)))?;
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    if let Some(d) = decision
+                        && d.all
+                    {
+                        self.policy = d.action;
+                    }
+                    match decision.map_or(self.policy, |d| d.action) {
+                        Policy::Skip => {
+                            self.skip(&src, selection, preserve)?;
+                            return Ok(None);
+                        }
+                        Policy::KeepBoth => {
+                            keep_both = true;
+                            suffix += 1;
+                            target = numbered(&natural, suffix, meta.is_dir());
+                            continue;
+                        }
+                        Policy::Overwrite => {
+                            approved = Some(existing.approval.map_err(|reason| {
+                                issue(ErrorKind::AlreadyExists, &target, reason)
+                            })?);
+                        }
+                        _ => {
                             return Err(issue(
                                 ErrorKind::AlreadyExists,
                                 &target,
-                                "원본과 대상이 같습니다.",
+                                "대상을 덮어쓰지 않았습니다.",
                             ));
                         }
-                        let ask = self.policy == Policy::Ask
-                            || (self.req.policy == Policy::Ask
-                                && self.policy == Policy::Overwrite
-                                && existing.approval.is_err());
-                        let action = if ask {
-                            let guard = copy::pin(
-                                &src,
-                                FILE_SHARE_READ
-                                    | FILE_SHARE_DELETE
-                                    | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
-                            )?;
-                            if win32::handle_id(&guard.0)? != id {
-                                return Err(issue(
-                                    ErrorKind::InvalidData,
-                                    &src,
-                                    "확인할 원본이 바뀌었습니다.",
-                                ));
-                            }
-                            let displayed = &consent_source.insert(guard).1;
-                            self.decide(&src, &target, displayed, &existing)?
-                        } else {
-                            self.policy
-                        };
-                        match action {
-                            Policy::Skip => {
-                                let (skipped, size) = if let Some(root) = selection {
-                                    (root.files, root.bytes)
-                                } else {
-                                    count(&src, self.state)?
-                                };
-                                self.state.skipped_bytes.fetch_add(size, Relaxed);
-                                self.state.skipped.fetch_add(skipped.max(1), Relaxed);
-                                break;
-                            }
-                            Policy::KeepBoth => {
-                                keep_both = true;
-                                suffix += 1;
-                                target = numbered(&natural, suffix, meta.is_dir());
-                                continue;
-                            }
-                            Policy::Overwrite => {
-                                approved = Some(existing.approval.map_err(|reason| {
-                                    issue(ErrorKind::AlreadyExists, &target, reason)
-                                })?);
-                            }
-                            _ => {
-                                return Err(issue(
-                                    ErrorKind::AlreadyExists,
-                                    &target,
-                                    "대상을 덮어쓰지 않았습니다.",
-                                ));
-                            }
-                        }
                     }
-                    Err(e) if e.kind() == ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
                 }
-                let result = self.apply(&src, id, &meta, &target, selection, approved.as_ref());
-                let frame = match result {
-                    Ok(frame) => frame,
-                    Err(e)
-                        if keep_both
-                            && e.kind() == ErrorKind::AlreadyExists
-                            && !fsops::preserve_on_error(&e) =>
-                    {
-                        suffix += 1;
-                        target = numbered(&natural, suffix, meta.is_dir());
-                        continue;
-                    }
-                    Err(e) => {
-                        if meta.is_file() && !keep_both && !fsops::preserve_on_error(&e) {
-                            self.state.remember_failure(
-                                &src,
-                                &target,
-                                Some(id),
-                                approved.as_ref().map(|a| a.id),
-                                &e,
-                            );
-                        }
-                        return Err(issue(e.kind(), &src, &e.to_string()));
-                    }
-                };
-                if selection.is_some() {
-                    let renamed = self.req.operation == Operation::Move
-                        && frame.is_none()
-                        && win32::same_volume(&id, &self.destination.id);
-                    (self.changed)(Change::Published {
-                        source: &src,
-                        target: &target,
-                        directory: meta.is_dir(),
-                        replaced: approved.is_some(),
-                        renamed,
-                    });
+                // An unshown collision may have disappeared. Publish without
+                // replacement, never inheriting consent for a missing target.
+                Err(e) if e.kind() == ErrorKind::NotFound && (keep_both || consent.is_none()) => {}
+                Err(e) => return Err(issue(e.kind(), &target, &e.to_string())),
+            }
+            let result = self.apply(&src, id, &meta, &target, selection, approved.as_ref());
+            let frame = match result {
+                Ok(frame) => frame,
+                Err(e)
+                    if keep_both
+                        && e.kind() == ErrorKind::AlreadyExists
+                        && !fsops::preserve_on_error(&e) =>
+                {
+                    suffix += 1;
+                    target = numbered(&natural, suffix, meta.is_dir());
+                    continue;
                 }
-                if let Some(frame) = frame {
-                    // The selected folder now exists. Hand its open guards and
-                    // iterator to the bounded pipeline without planning it again.
-                    if frame.planned_copy {
-                        return self.destination.copy_contents(
-                            (
-                                frame.entries,
-                                frame.target,
-                                frame.source_guard,
-                                frame.target_guard,
-                            ),
-                            self.state,
+                Err(e) => {
+                    if meta.is_file() && !keep_both && !fsops::preserve_on_error(&e) {
+                        self.state.remember_failure(
+                            &src,
+                            &target,
+                            Some(id),
+                            approved.as_ref().map(|a| a.id),
+                            &e,
                         );
                     }
-                    stack.push(frame);
+                    return Err(issue(e.kind(), &src, &e.to_string()));
                 }
-                break;
+            };
+            if selection.is_some() {
+                let renamed = self.req.operation == Operation::Move
+                    && frame.is_none()
+                    && win32::same_volume(&id, &self.destination.id);
+                (self.changed)(Change::Published {
+                    source: &src,
+                    target: &target,
+                    directory: meta.is_dir(),
+                    replaced: approved.is_some(),
+                    renamed,
+                });
             }
-            while let Some(frame) = stack.last_mut() {
-                if let Some(entry) = frame.entries.next() {
-                    current = Some((entry?.path(), frame.target.clone(), None));
-                    break;
-                }
-                let frame = stack.pop().unwrap();
-                if self.req.operation == Operation::Move
-                    && frame.skipped == self.state.skipped.load(Relaxed)
-                {
-                    self.pending.push(frame.removal);
-                }
+            if let Some(mut frame) = frame {
+                frame._parents = guards;
+                return Ok(Some(frame));
             }
+            return Ok(None);
         }
-        Ok(())
     }
 
     fn apply(
@@ -696,8 +949,8 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                 planned_copy,
                 source_guard: pin,
                 target_guard: dest_pin,
-                skipped: self.state.skipped.load(Relaxed),
-                removal: staged::Removal::new(src, id, target, dest_id, true),
+                _parents: Vec::new(),
+                removal: moving.then(|| staged::Removal::new(src, id, target, dest_id, true)),
             }));
         }
         let dest_id = staged::publish_copy(
@@ -707,14 +960,13 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             self.state,
             moving || self.req.verify,
             moving,
+            info.len(),
         )?;
         self.published.insert(dest_id);
         if moving {
             self.pending
                 .push(staged::Removal::new(src, id, target, dest_id, false));
         }
-        self.state.files.fetch_add(1, Relaxed);
-        self.state.bytes.fetch_add(info.len(), Relaxed);
         Ok(None)
     }
 }
@@ -725,8 +977,8 @@ struct Frame {
     planned_copy: bool,
     source_guard: File,
     target_guard: File,
-    skipped: u64,
-    removal: staged::Removal,
+    _parents: Vec<File>,
+    removal: Option<staged::Removal>,
 }
 
 pub(crate) fn run(
@@ -743,6 +995,17 @@ pub(crate) fn run_checked(
     retry: Option<&copy::retry::Retry>,
     selected: Option<&Selection>,
     resolve: impl FnMut(&Conflict) -> io::Result<Decision>,
+    changed: impl FnMut(Change<'_>),
+) -> io::Result<()> {
+    run_resolved(req, state, retry, selected, resolve, changed)
+}
+
+pub(crate) fn run_resolved(
+    req: &Request,
+    state: &Progress,
+    retry: Option<&copy::retry::Retry>,
+    selected: Option<&Selection>,
+    resolve: impl Resolver,
     mut changed: impl FnMut(Change<'_>),
 ) -> io::Result<()> {
     let outcome = (|| {
@@ -777,22 +1040,7 @@ pub(crate) fn run_checked(
             pending: Vec::new(),
             published: HashSet::new(),
         };
-        for (index, root) in roots.iter().enumerate() {
-            let result = job.transfer_root(root);
-            if let Err(e) = result {
-                let remaining = roots.len() - index - 1;
-                let mut message = format!("{e}");
-                if remaining > 0 {
-                    message.push_str(&format!(
-                        " · 이후 선택 항목 {remaining}개는 시작하지 않았습니다."
-                    ));
-                }
-                if !job.pending.is_empty() && req.operation == Operation::Move {
-                    message.push_str(" · 반영된 사본과 삭제 대기 중인 원본은 보존했습니다.");
-                }
-                return Err(issue(e.kind(), &root.path, &message));
-            }
-        }
+        job.transfer(&roots)?;
         // Cross-volume files and merged directories retain their sources until
         // every selected item is safely published. Children precede directories.
         for item in job.pending {

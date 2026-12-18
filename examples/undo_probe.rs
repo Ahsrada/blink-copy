@@ -5,6 +5,7 @@
 //! --batch checks both batches without requesting Undo or waiting for input.
 //! --history, --record-move and --record-copy explicitly change Shell history
 //! and leave fixtures for manual Undo in a test session. Never sends keys.
+#![cfg(not(test))]
 #[path = "undo_probe/callbacks.rs"]
 mod callbacks;
 #[path = "undo_probe/history.rs"]

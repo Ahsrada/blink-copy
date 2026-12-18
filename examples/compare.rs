@@ -2,6 +2,9 @@
 mod common;
 #[path = "compare/runner.rs"]
 mod runner;
+#[cfg(test)]
+#[path = "common/tests.rs"]
+mod verification;
 use common::{
     Manifest, Result, SMALL_BYTES, SMALL_COUNT, SOURCE, check_dir, create_source, verify,
     verify_output,
@@ -256,10 +259,10 @@ fn main() -> Result<()> {
     let (data, first, drives) = options(env::args().skip(1))?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     check_dir(&target)?;
-    let tools = Tools::locate(&target.join("release"))?;
+    let tools = Tools::locate(None)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let csv = target.join(format!("compare-{}-{stamp}.csv", data.name));
-    let mut log = File::create_new(&csv)?;
+    let mut log = tools.blink.create_log(&csv)?;
     writeln!(
         log,
         "round,base,mode,position,engine,files,bytes,prepare_ms,source_flush_ms,copy_ms,target_flush_ms,target_verify_ms,source_verify_ms,files_per_second,mib_per_second,mib_per_second_with_flush,saetta_internal_s,blake3"
@@ -311,12 +314,31 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use common::tests::TempDir;
+    use common::temp::TempDir;
 
     #[test]
     fn summarize_only_complete_series() {
         assert_eq!(summary(&mut [18., 3., 4.]), Some((4., 3., 18.)));
         assert_eq!(summary(&mut [3., 4.]), None);
+    }
+
+    #[test]
+    fn timing_log_identifies_and_pins_the_selected_binary() -> Result<()> {
+        let root = TempDir::new()?;
+        let exe = root.0.join("blink-copy.exe");
+        fs::write(&exe, b"chosen")?;
+        let blink = runner::Binary::load("baseline", Some(root.0.clone()))?;
+        let csv = root.0.join("matrix-standard-123.csv");
+        blink.create_log(&csv)?;
+        let metadata: serde_json::Value =
+            serde_json::from_reader(File::open(csv.with_extension("blink.json"))?)?;
+        assert_eq!(metadata["build"], "baseline");
+        assert_eq!(metadata["exe"], exe.to_str().unwrap());
+        assert_eq!(metadata["exe_blake3"], blake3::hash(b"chosen").to_string());
+        assert!(fs::write(&exe, b"changed").is_err());
+        drop(blink);
+        fs::write(&exe, b"changed")?;
+        Ok(())
     }
 
     #[test]

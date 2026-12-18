@@ -1,3 +1,6 @@
+#[path = "../examples/stages/slots.rs"]
+mod slots;
+
 use std::{
     env,
     fs::{self, OpenOptions},

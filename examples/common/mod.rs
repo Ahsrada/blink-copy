@@ -12,13 +12,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub(crate) mod temp;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub const SOURCE: &str = "source";
 pub const SMALL_BYTES: u64 = 4096;
 pub const SMALL_COUNT: usize = 10_000;
-const BUFFER_SIZE: usize = 1024 * 1024;
+pub(crate) const BUFFER_SIZE: usize = 1024 * 1024;
 const VERIFY_WORKERS: usize = 4;
 
 pub struct Manifest {

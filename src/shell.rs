@@ -1,5 +1,7 @@
 //! Optional per-user verbs for Explorer's classic context menu.
+pub(crate) mod registration;
 pub(crate) mod registry;
+pub(crate) use registration::Key;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -20,13 +22,6 @@ fn configure(enabled: bool) -> io::Result<()> {
         registry::notify();
     }
     Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Key {
-    pub(crate) path: String,
-    pub(crate) children: u32,
-    pub(crate) values: Vec<(&'static str, String)>,
 }
 
 fn entries(exe: &Path) -> io::Result<Vec<[Key; 2]>> {
