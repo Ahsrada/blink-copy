@@ -5,7 +5,7 @@ use std::{
     io::{self, Error, ErrorKind},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{self, Component, Path, PathBuf, Prefix},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     thread,
 };
 
@@ -19,35 +19,23 @@ use crate::{storage, win32};
 
 #[path = "copy/pipeline.rs"]
 mod pipeline;
+#[path = "copy/progress.rs"]
+pub(crate) mod progress;
+#[path = "copy/retry.rs"]
+pub(crate) mod retry;
 #[path = "copy/slots.rs"]
 pub(crate) mod slots;
 
+pub use self::progress::Progress;
+
 #[cfg(test)]
 mod tests;
-
-#[derive(Default)]
-pub struct Progress {
-    pub cancelled: AtomicBool,
-    pub files: AtomicU64,
-    pub bytes: AtomicU64,
-    pub current_bytes: AtomicU64,
-}
-
-impl Progress {
-    fn check(&self) -> io::Result<()> {
-        if self.cancelled.load(Relaxed) {
-            Err(Error::new(ErrorKind::Interrupted, "복사를 취소했습니다."))
-        } else {
-            Ok(())
-        }
-    }
-}
 
 fn at(path: &Path, error: Error) -> Error {
     Error::new(error.kind(), format!("{}  {error}", path.display()))
 }
 
-fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
+pub(crate) fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
     let excluded = FILE_ATTRIBUTE_REPARSE_POINT
         | FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -64,7 +52,7 @@ fn supported(path: &Path, metadata: &Metadata) -> io::Result<()> {
     Ok(())
 }
 
-fn checked_root(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn checked_root(path: &Path) -> io::Result<PathBuf> {
     let full = path::absolute(path)?;
     let mut components = full.components();
     if !matches!(components.next(), Some(Component::Prefix(p)) if matches!(p.kind(),
@@ -111,7 +99,7 @@ impl Item {
 
 // Reopen without following links and keep the entry from being renamed while
 // CopyFile2 or directory enumeration is using its path.
-fn pin(path: &Path, sharing: u32) -> io::Result<(File, Metadata)> {
+pub(crate) fn pin(path: &Path, sharing: u32) -> io::Result<(File, Metadata)> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(sharing)
@@ -123,7 +111,7 @@ fn pin(path: &Path, sharing: u32) -> io::Result<(File, Metadata)> {
     Ok((file, metadata))
 }
 
-fn pin_destination(path: &Path) -> io::Result<File> {
+pub(crate) fn pin_destination(path: &Path) -> io::Result<File> {
     // Renaming a child needs write sharing on the directory. Deny deletion.
     let (guard, metadata) = pin(path, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
     if !metadata.is_dir() {
@@ -184,6 +172,31 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
         }
         items.push(Item::new(source, target, &metadata));
     }
+    if items.len() > 1 {
+        let ids = items
+            .iter()
+            .map(|item| win32::file_id(&item.source))
+            .collect::<io::Result<HashSet<_>>>()?;
+        if ids.len() != items.len() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "같은 원본을 두 번 선택했습니다.",
+            ));
+        }
+        for item in &items {
+            for path in item.source.ancestors().skip(1) {
+                if ids.contains(&win32::file_id(path)?) {
+                    return Err(at(
+                        &item.source,
+                        Error::new(
+                            ErrorKind::InvalidInput,
+                            "상위 폴더와 하위 항목을 함께 선택할 수 없습니다.",
+                        ),
+                    ));
+                }
+            }
+        }
+    }
     Ok(items)
 }
 
@@ -203,8 +216,10 @@ fn copy_file(
 
     // Never remove a path after a failed exclusive create. It may predate this job.
     let fast = local_ntfs && bytes <= SMALL_LIMIT;
-    let staged =
-        win32::copy_new(&item.source, &temp, state, fast).map_err(|e| at(&item.source, e))?;
+    let staged = win32::copy_new(&item.source, &temp, state, fast).map_err(|e| {
+        state.remember_failure(&item.source, &item.target, None, None, &e);
+        at(&item.source, e)
+    })?;
     // Other workers can copy while this worker publishes and closes the file.
     // Both the original pin and our exclusive staging handle stay live.
     drop(permit);
@@ -331,7 +346,9 @@ fn copy_configured(
                 continue;
             }
             pipeline.flush()?;
-            let (source_guard, metadata) = pin(&item.source, FILE_SHARE_READ)?;
+            let (source_guard, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+                state.remember_failure(&item.source, &item.target, None, None, e);
+            })?;
             if metadata.is_dir() {
                 if win32::file_id(&item.source)? == dest_id {
                     return Err(at(

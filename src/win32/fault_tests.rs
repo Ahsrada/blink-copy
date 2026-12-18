@@ -98,11 +98,13 @@ fn failed_staging_returns_the_win32_cause_and_releases_its_handles() -> io::Resu
             let other = dir.0.join("dest/unknown.part");
             fs::write(&other, b"keep")?;
             let state = Progress::default();
+            state.enable_tracking();
             state.current_bytes.store(123, Relaxed);
             NEXT.set(Some(Fault::Fail(code)));
             let err = copy_new(&source, &temp, &state, retain).unwrap_err();
             assert_eq!(err.raw_os_error(), Some(code as i32), "{err}");
             assert_eq!(state.current_bytes.load(Relaxed), 123);
+            assert!(state.current_file().is_none());
             assert!(!temp.try_exists()?);
             assert_eq!(fs::read(&source)?, b"original");
             assert_eq!(fs::read(&other)?, b"keep");

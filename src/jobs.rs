@@ -1,0 +1,761 @@
+//! One FIFO worker per queue. The UI polls snapshots and replies to individual
+//! conflicts without executing filesystem work or joining a running copy.
+use crate::{
+    copy::{Progress, retry::Retry},
+    transfer::{self, Conflict, Decision, Request},
+};
+use std::{
+    fs::File,
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering::{Acquire, Relaxed, Release},
+        },
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub type JobId = u64;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Status {
+    #[default]
+    Queued,
+    Running,
+    Paused,
+    Waiting,
+    Cancelling,
+    Cancelled,
+    Failed,
+    Completed,
+}
+
+impl Status {
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Cancelled | Self::Failed | Self::Completed)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub id: JobId,
+    pub request: Arc<Request>,
+    pub status: Status,
+    /// Reply with the same job ID and token. Each prompt gets a new token.
+    pub conflict: Option<(u64, Conflict)>,
+    pub files: u64,
+    pub bytes: u64,
+    pub current_bytes: u64,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub skipped: u64,
+    pub skipped_bytes: u64,
+    pub failed: u64,
+    pub totals_known: bool,
+    pub current_file: Option<(PathBuf, u64, u64)>,
+    /// Bytes per second over a recent active interval and the whole job.
+    pub speed: f64,
+    pub average_speed: f64,
+    pub elapsed: Duration,
+    pub eta: Option<Duration>,
+    pub error: Option<String>,
+    pub retryable: bool,
+}
+
+#[derive(Default)]
+struct Meter {
+    running_since: Option<Instant>,
+    accumulated: Duration,
+    sample_at: Duration,
+    sample_bytes: u64,
+    speed: f64,
+}
+
+impl Meter {
+    fn elapsed(&self, now: Instant) -> Duration {
+        self.accumulated + self.running_since.map_or(Duration::ZERO, |t| now - t)
+    }
+
+    fn set_running(&mut self, running: bool, now: Instant, bytes: u64) {
+        self.accumulated = self.elapsed(now);
+        self.running_since = running.then_some(now);
+        self.sample_at = self.accumulated;
+        self.sample_bytes = bytes;
+        self.speed = 0.;
+    }
+
+    fn rates(
+        &mut self,
+        now: Instant,
+        bytes: u64,
+        total: Option<u64>,
+    ) -> (Duration, f64, f64, Option<Duration>) {
+        let elapsed = self.elapsed(now);
+        let interval = elapsed - self.sample_at;
+        if self.running_since.is_some() && interval >= Duration::from_millis(250) {
+            // The engine retires in-flight bytes just before publication.
+            // A poll between the two counter updates must not underflow.
+            self.speed = bytes.saturating_sub(self.sample_bytes) as f64 / interval.as_secs_f64();
+            self.sample_at = elapsed;
+            self.sample_bytes = self.sample_bytes.max(bytes);
+        }
+        let average = if elapsed.is_zero() {
+            0.
+        } else {
+            bytes as f64 / elapsed.as_secs_f64()
+        };
+        let eta = total
+            .filter(|&n| self.running_since.is_some() && n > bytes && average > 0.)
+            .and_then(|n| Duration::try_from_secs_f64((n - bytes) as f64 / average).ok());
+        (elapsed, self.speed, average, eta)
+    }
+}
+
+struct Prompt {
+    conflict: Conflict,
+    reply: mpsc::Sender<Decision>,
+}
+
+#[derive(Default)]
+struct State {
+    status: Status,
+    started: bool,
+    retried: bool,
+    token: u64,
+    prompt: Option<Prompt>,
+    meter: Meter,
+    error: Option<String>,
+}
+
+impl State {
+    fn transition(&mut self, next: Status, progress: &Progress) {
+        let transferred = progress
+            .bytes
+            .load(Relaxed)
+            .saturating_add(progress.current_bytes.load(Relaxed));
+        self.meter
+            .set_running(next == Status::Running, Instant::now(), transferred);
+        self.status = next;
+        if next != Status::Waiting {
+            // On cancellation this disconnects the conflict waiter immediately.
+            self.prompt = None;
+        }
+    }
+}
+
+struct Job {
+    id: JobId,
+    request: Arc<Request>,
+    progress: Progress,
+    retry: Option<Retry>,
+    state: Mutex<State>,
+}
+
+impl Job {
+    fn execute(&self) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.status.is_finished() {
+                return;
+            }
+            state.started = true;
+            if state.status == Status::Queued {
+                state.transition(Status::Running, &self.progress);
+            }
+        }
+        // Never hold the state lock across pause, I/O, or a user decision.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.progress.check()?;
+            transfer::run_checked(
+                &self.request,
+                &self.progress,
+                self.retry.as_ref(),
+                |conflict| self.ask(conflict),
+            )
+        }))
+        .unwrap_or_else(|_| {
+            Err(io::Error::other(
+                "작업이 예기치 않게 중단되었습니다. 원본과 대상을 확인하세요.",
+            ))
+        });
+        self.finish(result);
+    }
+
+    fn finish(&self, result: io::Result<()>) {
+        let mut state = self.state.lock().unwrap();
+        // A late cancel cannot undo an already successful final publication.
+        let status = match result {
+            Ok(()) if self.progress.failed.load(Relaxed) == 0 => Status::Completed,
+            Ok(()) => {
+                state.error = Some("일부 항목을 처리하지 못했습니다.".into());
+                Status::Failed
+            }
+            Err(e) => {
+                state.error = Some(e.to_string());
+                if e.kind() == io::ErrorKind::Interrupted {
+                    Status::Cancelled
+                } else {
+                    Status::Failed
+                }
+            }
+        };
+        state.transition(status, &self.progress);
+    }
+
+    fn ask(&self, conflict: &Conflict) -> io::Result<Decision> {
+        let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "작업을 취소했습니다.");
+        let response = loop {
+            self.progress.check()?;
+            let mut state = self.state.lock().unwrap();
+            match state.status {
+                Status::Paused => continue, // paused between check and lock
+                Status::Running => {}
+                _ => return Err(interrupted()),
+            }
+            let (reply, response) = mpsc::channel();
+            state.token += 1;
+            state.prompt = Some(Prompt {
+                conflict: conflict.clone(),
+                reply,
+            });
+            state.transition(Status::Waiting, &self.progress);
+            break response;
+        };
+        loop {
+            // Also observe cancellation set directly by a console handler.
+            match response.recv_timeout(Duration::from_millis(100)) {
+                Ok(decision) => {
+                    self.progress.check()?;
+                    return Ok(decision);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if !self.progress.cancelled.load(Relaxed) => {}
+                Err(_) => return Err(interrupted()),
+            }
+        }
+    }
+
+    fn cancel(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.status.is_finished() || state.status == Status::Cancelling {
+            return false;
+        }
+        let status = if state.started {
+            Status::Cancelling
+        } else {
+            Status::Cancelled
+        };
+        state.transition(status, &self.progress);
+        self.progress.cancel();
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let mut state = self.state.lock().unwrap();
+        let progress = &self.progress;
+        let bytes = progress.bytes.load(Relaxed);
+        let current_bytes = progress.current_bytes.load(Relaxed);
+        let totals_known = progress.totals_known.load(Acquire);
+        let total_bytes = progress.total_bytes.load(Relaxed);
+        let skipped_bytes = progress.skipped_bytes.load(Relaxed);
+        let (elapsed, speed, average_speed, eta) = state.meter.rates(
+            Instant::now(),
+            bytes.saturating_add(current_bytes),
+            totals_known.then_some(total_bytes.saturating_sub(skipped_bytes)),
+        );
+        Snapshot {
+            id: self.id,
+            request: self.request.clone(),
+            status: state.status,
+            conflict: state
+                .prompt
+                .as_ref()
+                .map(|p| (state.token, p.conflict.clone())),
+            files: progress.files.load(Relaxed),
+            bytes,
+            current_bytes,
+            total_files: progress.total_files.load(Relaxed),
+            total_bytes,
+            totals_known,
+            skipped: progress.skipped.load(Relaxed),
+            skipped_bytes,
+            failed: progress
+                .failed
+                .load(Relaxed)
+                .max(u64::from(state.status == Status::Failed)),
+            current_file: if state.status.is_finished() {
+                None
+            } else {
+                progress.current_file()
+            },
+            speed,
+            average_speed,
+            elapsed,
+            eta,
+            error: state.error.clone(),
+            retryable: state.status == Status::Failed
+                && !state.retried
+                && progress.retry.get().is_some(),
+        }
+    }
+}
+
+pub struct Queue {
+    jobs: Vec<Arc<Job>>,
+    sender: Option<mpsc::Sender<Arc<Job>>>,
+    closing: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Queue {
+    pub fn new() -> io::Result<Self> {
+        let (sender, receiver) = mpsc::channel::<Arc<Job>>();
+        let closing = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&closing);
+        let worker = thread::Builder::new()
+            .name("blink-jobs".into())
+            .spawn(move || {
+                for job in receiver {
+                    if stopped.load(Acquire) {
+                        break;
+                    }
+                    job.execute();
+                }
+            })?;
+        Ok(Self {
+            jobs: Vec::new(),
+            sender: Some(sender),
+            closing,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn enqueue(&mut self, request: Request) -> JobId {
+        self.schedule(request, None)
+    }
+
+    fn schedule(&mut self, request: Request, retry: Option<Retry>) -> JobId {
+        let id = self.jobs.len() as u64 + 1;
+        let job = Arc::new(Job {
+            id,
+            request: Arc::new(request),
+            retry,
+            progress: Progress::default(),
+            state: Mutex::default(),
+        });
+        job.progress.enable_tracking();
+        if self.sender.as_ref().unwrap().send(job.clone()).is_err() {
+            job.finish(Err(io::Error::other("작업 스레드가 종료되었습니다.")));
+        }
+        self.jobs.push(job);
+        id
+    }
+
+    fn job(&self, id: JobId) -> Option<&Job> {
+        self.jobs.get(id.checked_sub(1)? as usize).map(Arc::as_ref)
+    }
+
+    pub fn snapshot(&self, id: JobId) -> Option<Snapshot> {
+        self.job(id).map(Job::snapshot)
+    }
+
+    pub fn snapshots(&self) -> Vec<Snapshot> {
+        self.jobs.iter().map(|job| job.snapshot()).collect()
+    }
+
+    pub fn retry(&mut self, id: JobId) -> io::Result<JobId> {
+        let invalid = || io::Error::other("이 작업에는 안전하게 재시도할 파일이 없습니다.");
+        let job = self.job(id).ok_or_else(invalid)?;
+        let mut state = job.state.lock().unwrap();
+        if state.status != Status::Failed || state.retried {
+            return Err(invalid());
+        }
+        let retry = job.progress.retry.get().ok_or_else(invalid)?.clone();
+        let mut request = job.request.as_ref().clone();
+        request.sources = vec![retry.source.clone()];
+        request.destination = retry.destination.clone();
+        request.policy = if retry.needs_consent() {
+            transfer::Policy::Ask
+        } else {
+            transfer::Policy::Refuse
+        };
+        state.retried = true;
+        drop(state);
+        Ok(self.schedule(request, Some(retry)))
+    }
+
+    pub fn set_paused(&self, id: JobId, paused: bool) -> bool {
+        let Some(job) = self.job(id) else {
+            return false;
+        };
+        let mut state = job.state.lock().unwrap();
+        if !matches!(
+            state.status,
+            Status::Queued | Status::Running | Status::Paused
+        ) {
+            return false;
+        }
+        if job.progress.is_paused() != paused {
+            job.progress.set_paused(paused);
+            let next = if paused {
+                Status::Paused
+            } else if state.started {
+                Status::Running
+            } else {
+                Status::Queued
+            };
+            state.transition(next, &job.progress);
+        }
+        true
+    }
+
+    pub fn cancel(&self, id: JobId) -> bool {
+        self.job(id).is_some_and(Job::cancel)
+    }
+
+    pub fn decide(&self, id: JobId, token: u64, decision: Decision) -> bool {
+        let Some(job) = self.job(id) else {
+            return false;
+        };
+        let mut state = job.state.lock().unwrap();
+        if state.token != token || job.progress.cancelled.load(Relaxed) {
+            return false;
+        }
+        let Some(prompt) = state.prompt.take() else {
+            return false;
+        };
+        let sent = prompt.reply.send(decision).is_ok();
+        state.transition(Status::Running, &job.progress);
+        sent
+    }
+
+    /// Export only on explicit request. Debug escaping keeps path and error
+    /// text on a single line even when they contain tabs or line breaks.
+    pub fn save_history(&self, path: &Path) -> io::Result<()> {
+        let mut out = BufWriter::new(File::create_new(path)?);
+        writeln!(
+            out,
+            "id\toperation\tstatus\tfiles\tbytes\tskipped\tfailed\telapsed_ms\tsources\tdestination\terror"
+        )?;
+        for s in self
+            .snapshots()
+            .into_iter()
+            .filter(|s| s.status.is_finished())
+        {
+            writeln!(
+                out,
+                "{}\t{:?}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{:?}\t{:?}",
+                s.id,
+                s.request.operation,
+                s.status,
+                s.files,
+                s.bytes,
+                s.skipped,
+                s.failed,
+                s.elapsed.as_millis(),
+                s.request.sources,
+                s.request.destination,
+                s.error.as_deref().unwrap_or("")
+            )?;
+        }
+        out.flush()
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        // Do not start another job while cancelling the active one.
+        self.closing.store(true, Release);
+        for job in &self.jobs {
+            job.cancel();
+        }
+        drop(self.sender.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transfer::{Operation, Policy};
+    use std::{
+        fs,
+        hash::{BuildHasher, RandomState},
+    };
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn speed_and_eta_count_only_active_time() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let t = |seconds| start + Duration::from_secs(seconds);
+        meter.set_running(true, start, 0);
+        assert_eq!(meter.rates(t(1), 100, None).3, None);
+        assert_eq!(
+            meter.rates(t(2), 200, Some(600)),
+            (
+                Duration::from_secs(2),
+                100.,
+                100.,
+                Some(Duration::from_secs(4))
+            )
+        );
+        meter.set_running(false, t(2), 200);
+        assert_eq!(
+            meter.rates(t(100), 200, Some(600)),
+            (Duration::from_secs(2), 0., 100., None)
+        );
+        meter.set_running(true, t(100), 200);
+        assert_eq!(
+            meter.rates(t(101), 400, Some(600)),
+            (
+                Duration::from_secs(3),
+                200.,
+                400. / 3.,
+                Some(Duration::from_millis(1500))
+            )
+        );
+        assert_eq!(meter.rates(t(102), 300, Some(600)).1, 0.);
+        assert_eq!(meter.rates(t(103), 600, Some(600)).3, None);
+    }
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let nonce = RandomState::new().hash_one(std::process::id());
+            let path = std::env::temp_dir().join(format!("blink-jobs-{nonce:016x}"));
+            fs::create_dir(&path).unwrap();
+            let scratch = Self(path);
+            fs::create_dir(scratch.0.join("dest")).unwrap();
+            for name in ["one", "two", "new"] {
+                fs::write(scratch.0.join(name), b"input").unwrap();
+                if name != "new" {
+                    fs::write(scratch.0.join("dest").join(name), b"keep").unwrap();
+                }
+            }
+            scratch
+        }
+
+        fn request(&self, names: &[&str]) -> Request {
+            Request {
+                sources: names.iter().map(|name| self.0.join(name)).collect(),
+                destination: self.0.join("dest"),
+                operation: Operation::Copy,
+                policy: Policy::Ask,
+                verify: false,
+            }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait(queue: &Queue, id: JobId, expected: Status) -> Snapshot {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let snapshot = queue.snapshot(id).unwrap();
+            if snapshot.status == expected {
+                return snapshot;
+            }
+            assert!(
+                !snapshot.status.is_finished() && Instant::now() < deadline,
+                "expected {expected:?}, got {snapshot:?}"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn conflicts_are_serial_and_stale_replies_are_rejected() {
+        let dir = Fixture::new();
+        let mut queue = Queue::new().unwrap();
+        let first = queue.enqueue(dir.request(&["one", "two"]));
+        let second = queue.enqueue(dir.request(&["one"]));
+        let third = queue.enqueue(dir.request(&["new"]));
+        let a = wait(&queue, first, Status::Waiting).conflict.unwrap();
+        assert!(a.1.source.ends_with("one"));
+        assert_eq!(queue.snapshot(second).unwrap().status, Status::Queued);
+        assert!(queue.set_paused(second, true));
+        assert!(queue.cancel(third));
+        assert_eq!(queue.snapshot(third).unwrap().status, Status::Cancelled);
+
+        let skip = Decision {
+            action: Policy::Skip,
+            all: false,
+        };
+        assert!(!queue.decide(second, a.0, skip));
+        assert!(queue.decide(first, a.0, skip));
+        let b = wait(&queue, first, Status::Waiting).conflict.unwrap();
+        assert!(b.1.source.ends_with("two"));
+        assert_ne!(a.0, b.0);
+        assert!(!queue.decide(first, a.0, skip));
+        assert!(queue.decide(first, b.0, skip));
+        assert_eq!(wait(&queue, first, Status::Completed).skipped, 2);
+        assert!(!queue.cancel(first));
+        assert!(!queue.set_paused(first, true));
+
+        assert_eq!(queue.snapshot(second).unwrap().status, Status::Paused);
+        assert!(queue.set_paused(second, false));
+        let c = wait(&queue, second, Status::Waiting).conflict.unwrap();
+        assert!(queue.cancel(second));
+        assert!(!queue.decide(second, c.0, skip));
+        assert!(wait(&queue, second, Status::Cancelled).conflict.is_none());
+        let ids: Vec<_> = queue.snapshots().iter().map(|s| s.id).collect();
+        assert_eq!(ids, [first, second, third]);
+        drop(queue);
+        for name in ["one", "two"] {
+            assert_eq!(fs::read(dir.0.join("dest").join(name)).unwrap(), b"keep");
+        }
+        assert!(!dir.0.join("dest/new").exists());
+    }
+
+    #[test]
+    fn failure_does_not_block_next_job_and_history_never_overwrites() {
+        let dir = Fixture::new();
+        let mut queue = Queue::new().unwrap();
+        let failed = queue.enqueue(dir.request(&["missing"]));
+        let ok = queue.enqueue(dir.request(&["new"]));
+        let failure = wait(&queue, failed, Status::Failed);
+        assert!(failure.error.is_some());
+        assert_eq!(failure.failed, 1);
+        assert_eq!(failure.request.sources, [dir.0.join("missing")]);
+        let copied = wait(&queue, ok, Status::Completed);
+        assert!(copied.totals_known);
+        assert_eq!((copied.files, copied.total_files), (1, 1));
+        assert_eq!((copied.bytes, copied.total_bytes), (5, 5));
+        assert!(queue.retry(ok).is_err());
+        assert_eq!(fs::read(dir.0.join("dest/new")).unwrap(), b"input");
+        let log = dir.0.join("history.tsv");
+        queue.save_history(&log).unwrap();
+        let report = fs::read_to_string(&log).unwrap();
+        assert_eq!(report.lines().count(), 3);
+        assert!(report.contains("\tFailed\t"));
+        assert!(report.contains("\tCompleted\t"));
+        assert_eq!(
+            queue.save_history(&log).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(report, fs::read_to_string(&log).unwrap());
+    }
+
+    #[test]
+    fn retry_only_the_failed_source_and_never_replay_a_completed_move() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Fixture::new();
+        fs::write(dir.0.join("last"), b"later").unwrap();
+        let lock = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(dir.0.join("last"))
+            .unwrap();
+        let mut req = dir.request(&["new", "last"]);
+        req.operation = Operation::Move;
+        let mut queue = Queue::new().unwrap();
+        let id = queue.enqueue(req);
+        let first = wait(&queue, id, Status::Failed);
+        assert!(first.retryable, "{first:?}");
+        assert_eq!(first.files, 1);
+        drop(lock);
+        fs::write(dir.0.join("new"), b"another").unwrap();
+        let next = queue.retry(id).unwrap();
+        assert!(queue.retry(id).is_err());
+        assert_eq!(wait(&queue, next, Status::Completed).files, 1);
+        assert_eq!(fs::read(dir.0.join("dest/last")).unwrap(), b"later");
+        assert_eq!(fs::read(dir.0.join("new")).unwrap(), b"another");
+    }
+
+    #[test]
+    fn retry_only_the_locked_leaf_in_a_partly_published_directory() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Fixture::new();
+        let tree = dir.0.join("tree");
+        fs::create_dir(&tree).unwrap();
+        for n in 0..50 {
+            fs::write(tree.join(format!("{n:02}")), b"content").unwrap();
+        }
+        let lock = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(tree.join("35"))
+            .unwrap();
+        let mut queue = Queue::new().unwrap();
+        let id = queue.enqueue(dir.request(&["tree"]));
+        let error = wait(&queue, id, Status::Failed);
+        assert!(error.retryable, "{error:?}");
+        drop(lock);
+        let original_count = fs::read_dir(dir.0.join("dest/tree")).unwrap().count();
+        let retried = queue.retry(id).unwrap();
+        let result = wait(&queue, retried, Status::Completed);
+        assert_eq!(result.files, 1);
+        assert_eq!(
+            fs::read_dir(dir.0.join("dest/tree")).unwrap().count(),
+            original_count + 1
+        );
+        assert_eq!(fs::read(dir.0.join("dest/tree/35")).unwrap(), b"content");
+    }
+
+    #[test]
+    fn retry_refuses_source_edits_and_new_or_replaced_targets() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for changed in ["new", "dest/new", "dest/one"] {
+            let dir = Fixture::new();
+            let input = if changed == "dest/one" { "one" } else { "new" };
+            let lock = File::options()
+                .read(true)
+                .share_mode(0)
+                .open(dir.0.join(input))
+                .unwrap();
+            let mut req = dir.request(&[input]);
+            req.policy = Policy::Overwrite;
+            let mut queue = Queue::new().unwrap();
+            let id = queue.enqueue(req);
+            let first = wait(&queue, id, Status::Failed);
+            assert!(first.retryable, "{first:?}");
+            drop(lock);
+            fs::write(dir.0.join(changed), b"new content").unwrap();
+            let next = queue.retry(id).unwrap();
+            assert_eq!(wait(&queue, next, Status::Failed).files, 0);
+            assert_eq!(fs::read(dir.0.join(changed)).unwrap(), b"new content");
+        }
+    }
+
+    #[test]
+    fn shutdown_joins_both_waiting_and_paused_workers_without_starting_pending_copies() {
+        for paused in [false, true] {
+            let dir = Fixture::new();
+            let mut queue = Queue::new().unwrap();
+            let first = queue.enqueue(dir.request(&["one"]));
+            wait(&queue, first, Status::Waiting);
+            let next = queue.enqueue(dir.request(&["new"]));
+            if paused {
+                assert!(queue.set_paused(next, true));
+                assert!(queue.cancel(first));
+                let deadline = Instant::now() + TIMEOUT;
+                while !queue.job(next).unwrap().state.lock().unwrap().started {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let (done, joined) = mpsc::channel();
+            let closer = thread::spawn(move || {
+                drop(queue);
+                done.send(()).unwrap();
+            });
+            joined.recv_timeout(TIMEOUT).unwrap();
+            closer.join().unwrap();
+            assert!(!dir.0.join("dest/new").exists());
+            assert_eq!(fs::read(dir.0.join("dest/one")).unwrap(), b"keep");
+        }
+    }
+}

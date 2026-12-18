@@ -24,9 +24,10 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, COPY_FILE_FAIL_IF_EXISTS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
-        COPYFILE2_CALLBACK_STREAM_STARTED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
-        COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE,
-        CopyFile2, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+        COPYFILE2_CALLBACK_STREAM_FINISHED, COPYFILE2_CALLBACK_STREAM_STARTED,
+        COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
+        COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, DELETE,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
         FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
         FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_WRITE_ATTRIBUTES,
@@ -41,8 +42,16 @@ use windows_sys::Win32::{
 
 use crate::copy::Progress;
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileId(u32, u32, u32);
+
+pub(crate) fn handle_id(file: &File) -> io::Result<FileId> {
+    id_for_handle(file.as_raw_handle())
+}
+
+pub(crate) fn same_volume(a: &FileId, b: &FileId) -> bool {
+    a.0 == b.0
+}
 
 pub fn file_id(path: &Path) -> io::Result<FileId> {
     let file = OpenOptions::new()
@@ -76,6 +85,22 @@ struct Context<'a> {
     retain: bool,
     created: OnceLock<io::Result<Created>>,
     transferred: AtomicU64,
+    tracked: Option<crate::copy::progress::TrackedFile<'a>>,
+}
+
+impl Context<'_> {
+    fn record(&self, total: u64, size: u64) {
+        // Total includes preceding streams. Only count each transferred byte once.
+        let previous = self.transferred.fetch_max(total, Relaxed);
+        if total > previous {
+            self.state
+                .current_bytes
+                .fetch_add(total - previous, Relaxed);
+        }
+        if let Some(tracked) = &self.tracked {
+            tracked.observe(total, size);
+        }
+    }
 }
 
 struct Created {
@@ -154,10 +179,6 @@ unsafe extern "system" fn progress(
 ) -> COPYFILE2_MESSAGE_ACTION {
     // The context is borrowed for this synchronous call, including all callbacks.
     let context = unsafe { &*context.cast::<Context>() };
-    let state = context.state;
-    if state.cancelled.load(Relaxed) {
-        return COPYFILE2_PROGRESS_CANCEL;
-    }
     let message = unsafe { &*message };
     if message.Type == COPYFILE2_CALLBACK_STREAM_STARTED {
         // Remember the actual object opened by CopyFile2, not just its pathname.
@@ -177,15 +198,23 @@ unsafe extern "system" fn progress(
         if !matches!(result, Ok(created) if created.times.is_ok()) {
             return COPYFILE2_PROGRESS_CANCEL;
         }
+        if let Some(tracked) = &context.tracked {
+            tracked.observe(0, unsafe { message.Info.StreamStarted.uliTotalFileSize });
+        }
     } else if message.Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
         // The message type selects the active member of this union.
-        let total = unsafe { message.Info.ChunkFinished.uliTotalBytesTransferred };
-        let previous = context.transferred.fetch_max(total, Relaxed);
-        if total > previous {
-            state.current_bytes.fetch_add(total - previous, Relaxed);
-        }
+        let chunk = unsafe { &message.Info.ChunkFinished };
+        context.record(chunk.uliTotalBytesTransferred, chunk.uliTotalFileSize);
+    } else if message.Type == COPYFILE2_CALLBACK_STREAM_FINISHED && context.tracked.is_some() {
+        let stream = unsafe { &message.Info.StreamFinished };
+        context.record(stream.uliTotalBytesTransferred, stream.uliTotalFileSize);
     }
-    COPYFILE2_PROGRESS_CONTINUE
+    // Wait in this callback so CopyFile2 keeps its original handles and position.
+    if context.state.may_continue() {
+        COPYFILE2_PROGRESS_CONTINUE
+    } else {
+        COPYFILE2_PROGRESS_CANCEL
+    }
 }
 
 pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<File> {
@@ -198,6 +227,7 @@ fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Re
         retain,
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
+        tracked: state.track(source),
     };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
@@ -215,6 +245,7 @@ fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Re
     state
         .current_bytes
         .fetch_sub(context.transferred.into_inner(), Relaxed);
+    drop(context.tracked);
     let created = context.created.into_inner().transpose()?;
     if hr < 0 {
         // Windows normally removes cancelled copies itself. Clean up remaining

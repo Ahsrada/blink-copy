@@ -18,7 +18,19 @@ use windows_sys::Win32::{
     UI::Shell::{CFSTR_PREFERREDDROPEFFECT, DROPFILES},
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ClipboardAction {
+    Copy,
+    Move,
+}
+
 pub(crate) fn copy_sources() -> io::Result<Vec<PathBuf>> {
+    let (action, paths) = selection()?;
+    require_copy(action)?;
+    Ok(paths)
+}
+
+pub(crate) fn selection() -> io::Result<(ClipboardAction, Vec<PathBuf>)> {
     // Read both formats under the same clipboard lock. Never acknowledge a move.
     let effect = unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) };
     if effect == 0 || unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
@@ -26,22 +38,30 @@ pub(crate) fn copy_sources() -> io::Result<Vec<PathBuf>> {
     }
     let clipboard = Clipboard;
     let files = u32::from(CF_HDROP);
-    if unsafe { IsClipboardFormatAvailable(files) } == 0 {
+    require_formats(
+        unsafe { IsClipboardFormatAvailable(files) } != 0,
+        unsafe { IsClipboardFormatAvailable(effect) } != 0,
+    )?;
+    let action = parse_action(&clipboard.read(effect)?)?;
+    let data = clipboard.read(files)?;
+    drop(clipboard);
+    Ok((action, parse_paths(&data)?))
+}
+
+fn require_formats(has_files: bool, has_effect: bool) -> io::Result<()> {
+    if !has_files {
         return Err(Error::new(
             ErrorKind::Unsupported,
             "클립보드에 파일 경로가 없습니다. 가상 항목은 탐색기에서 붙여넣으세요.",
         ));
     }
-    if unsafe { IsClipboardFormatAvailable(effect) } == 0 {
+    if !has_effect {
         return Err(Error::new(
             ErrorKind::Unsupported,
-            "복사와 잘라내기를 구분할 수 없습니다. 탐색기에서 Ctrl+C로 다시 복사하세요.",
+            "복사와 잘라내기를 구분할 수 없습니다. 탐색기에서 항목을 다시 선택하세요.",
         ));
     }
-    require_copy(&clipboard.read(effect)?)?;
-    let data = clipboard.read(files)?;
-    drop(clipboard);
-    parse_paths(&data)
+    Ok(())
 }
 
 struct Clipboard;
@@ -96,19 +116,25 @@ fn dword(bytes: &[u8], offset: usize) -> io::Result<u32> {
     Ok(u32::from_le_bytes(*bytes))
 }
 
-fn require_copy(data: &[u8]) -> io::Result<()> {
-    let effect = dword(data, 0)?;
-    if effect & DROPEFFECT_MOVE != 0 {
-        return Err(Error::new(
+fn parse_action(data: &[u8]) -> io::Result<ClipboardAction> {
+    // Explorer can offer links alongside copies. Never infer a move from
+    // a combined effect or accept flags that we do not understand.
+    const COPY_OR_LINK: u32 = DROPEFFECT_COPY | DROPEFFECT_LINK;
+    match dword(data, 0)? {
+        DROPEFFECT_COPY | COPY_OR_LINK => Ok(ClipboardAction::Copy),
+        DROPEFFECT_MOVE => Ok(ClipboardAction::Move),
+        _ => Err(Error::new(
             ErrorKind::Unsupported,
-            "잘라낸 파일은 탐색기에서 이동하세요. 원본을 유지하려면 Ctrl+C로 복사하세요.",
-        ));
+            "클립보드의 복사 또는 이동 요청이 명확하지 않습니다.",
+        )),
     }
-    // Explorer may offer creating a link alongside copying.
-    if effect & !DROPEFFECT_LINK != DROPEFFECT_COPY {
+}
+
+fn require_copy(action: ClipboardAction) -> io::Result<()> {
+    if action == ClipboardAction::Move {
         return Err(Error::new(
             ErrorKind::Unsupported,
-            "파일 복사 요청만 지원합니다.",
+            "copy-here는 잘라낸 파일을 이동하지 않습니다. 복사하려면 Ctrl+C로 다시 선택하세요.",
         ));
     }
     Ok(())
@@ -178,26 +204,56 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_copy_without_move() {
-        for effect in [DROPEFFECT_COPY, DROPEFFECT_COPY | DROPEFFECT_LINK] {
-            require_copy(&effect.to_le_bytes()).unwrap();
-        }
-        for effect in [
-            0,
-            DROPEFFECT_MOVE,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE,
-            DROPEFFECT_LINK,
-            9,
-        ] {
+    fn rejects_virtual_items_and_missing_preferred_effect() {
+        for (files, effect) in [(false, false), (false, true), (true, false)] {
             assert_eq!(
-                require_copy(&effect.to_le_bytes()).unwrap_err().kind(),
+                require_formats(files, effect).unwrap_err().kind(),
                 ErrorKind::Unsupported
             );
         }
+        require_formats(true, true).unwrap();
+    }
+
+    #[test]
+    fn explicit_paste_distinguishes_cut_but_copy_here_rejects_it() {
+        for effect in [DROPEFFECT_COPY, DROPEFFECT_COPY | DROPEFFECT_LINK] {
+            let action = parse_action(&effect.to_le_bytes()).unwrap();
+            assert_eq!(action, ClipboardAction::Copy);
+            require_copy(action).unwrap();
+        }
+        let cut = parse_action(&DROPEFFECT_MOVE.to_le_bytes()).unwrap();
+        assert_eq!(cut, ClipboardAction::Move);
         assert_eq!(
-            require_copy(&[1, 0, 0]).unwrap_err().kind(),
-            ErrorKind::InvalidData
+            require_copy(cut).unwrap_err().kind(),
+            ErrorKind::Unsupported
         );
+    }
+
+    #[test]
+    fn rejects_ambiguous_unknown_and_truncated_effects() {
+        for effect in [
+            0,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE,
+            DROPEFFECT_MOVE | DROPEFFECT_LINK,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+            DROPEFFECT_LINK,
+            DROPEFFECT_COPY | 8,
+            DROPEFFECT_MOVE | 8,
+            u32::MAX,
+        ] {
+            assert_eq!(
+                parse_action(&effect.to_le_bytes()).unwrap_err().kind(),
+                ErrorKind::Unsupported
+            );
+        }
+        for len in 0..4 {
+            assert_eq!(
+                parse_action(&DROPEFFECT_MOVE.to_le_bytes()[..len])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidData
+            );
+        }
     }
 
     #[test]
@@ -244,6 +300,8 @@ mod tests {
         for names in [
             "\0\0",
             "C:\\first\0relative\0\0",
+            "C:\\first\0shell:Downloads\0\0",
+            "::{00000000-0000-0000-0000-000000000000}\0\0",
             "C:relative\0\0",
             "\\\\.\\pipe\\name\0\0",
         ] {

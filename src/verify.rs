@@ -1,0 +1,360 @@
+//! Cross-volume move verification. The caller keeps the paths and main files
+//! pinned. Windows sharing rules apply separately to each named stream.
+use std::{
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+    fs::File,
+    io::{self, Error, ErrorKind, Read},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+    },
+    path::{Component, Path, PathBuf},
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_HANDLE_EOF, HANDLE, INVALID_HANDLE_VALUE},
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FindClose, FindFirstStreamW, FindNextStreamW,
+        FindStreamInfoStandard, WIN32_FIND_STREAM_DATA,
+    },
+};
+
+const CHUNK: usize = 256 * 1024;
+type Streams = BTreeMap<OsString, u64>;
+
+#[must_use = "Keep verified stream handles alive until source disposition completes"]
+pub(crate) struct VerifiedStreams {
+    _handles: Vec<(File, File)>,
+}
+
+struct Search(HANDLE);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        // SAFETY: only a successful FindFirstStreamW constructs this owner.
+        unsafe { FindClose(self.0) };
+    }
+}
+
+fn mismatch(reason: &str, path: &Path) -> Error {
+    Error::new(
+        ErrorKind::InvalidData,
+        format!("{reason}  {}", path.display()),
+    )
+}
+
+fn open(path: &Path, directory: bool) -> io::Result<File> {
+    let file = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let meta = file.metadata()?;
+    let expected_type = if directory {
+        meta.is_dir()
+    } else {
+        meta.is_file()
+    };
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !expected_type {
+        return Err(mismatch("검증할 항목의 형식이 올바르지 않습니다.", path));
+    }
+    Ok(file)
+}
+
+// Keep the original UTF-16 name, including unpaired code units. The empty key
+// denotes the unnamed stream, which is opened using the base path itself.
+fn stream_name(raw: &[u16]) -> io::Result<OsString> {
+    let invalid = || {
+        Error::new(
+            ErrorKind::InvalidData,
+            "데이터 스트림 이름이 잘못되었습니다.",
+        )
+    };
+    let end = raw.iter().position(|&unit| unit == 0).ok_or_else(invalid)?;
+    let name = OsString::from_wide(&raw[..end]);
+    let key = name
+        .as_encoded_bytes()
+        .strip_prefix(b":")
+        .and_then(|s| s.strip_suffix(b":$DATA"))
+        .ok_or_else(invalid)?;
+    if key.iter().any(|b| matches!(b, b':' | b'/' | b'\\')) {
+        return Err(invalid());
+    }
+    Ok(if key.is_empty() {
+        OsString::new()
+    } else {
+        name
+    })
+}
+
+fn list(path: &Path, directory: bool) -> io::Result<Streams> {
+    let mut streams = Streams::new();
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut data = WIN32_FIND_STREAM_DATA::default();
+    // SAFETY: the input is NUL-terminated, and the standard info level writes
+    // WIN32_FIND_STREAM_DATA. The file or directory is open during enumeration.
+    let handle = unsafe {
+        FindFirstStreamW(
+            wide.as_ptr(),
+            FindStreamInfoStandard,
+            std::ptr::from_mut(&mut data).cast(),
+            0,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let error = Error::last_os_error();
+        // An ordinary NTFS directory has no default stream. Unsupported or
+        // ambiguous enumeration is an error, even if both volumes reject it.
+        if directory && error.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) {
+            return Ok(streams);
+        }
+        return Err(error);
+    }
+    let search = Search(handle);
+    loop {
+        let name = stream_name(&data.cStreamName)?;
+        let size = u64::try_from(data.StreamSize)
+            .map_err(|_| mismatch("데이터 스트림 크기가 잘못되었습니다.", path))?;
+        if streams.insert(name, size).is_some() {
+            return Err(mismatch("중복된 데이터 스트림입니다.", path));
+        }
+        // SAFETY: the search handle remains valid and the output buffer is live.
+        if unsafe { FindNextStreamW(search.0, std::ptr::from_mut(&mut data).cast()) } == 0 {
+            let error = Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_HANDLE_EOF as i32) {
+                return Err(error);
+            }
+            break;
+        }
+    }
+    if !directory && !streams.contains_key(OsStr::new("")) {
+        return Err(mismatch("기본 데이터 스트림이 없습니다.", path));
+    }
+    Ok(streams)
+}
+
+fn validate_base(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.components().any(|part| {
+        matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':'))
+    }) {
+        return Err(Error::new(ErrorKind::InvalidInput, "파일의 절대 경로가 필요합니다."));
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_plain_directory(dir: &Path) -> io::Result<()> {
+    validate_base(dir)?;
+    let _guard = open(dir, true)?;
+    if !list(dir, true)?.is_empty() {
+        return Err(mismatch(
+            "추가 데이터 스트림이 있는 폴더는 삭제하지 않습니다.",
+            dir,
+        ));
+    }
+    Ok(())
+}
+
+fn stream_path(base: &Path, suffix: &OsStr) -> PathBuf {
+    let mut path = base.as_os_str().to_owned();
+    path.push(suffix);
+    path.into()
+}
+
+pub(crate) fn verify_file(
+    source: &Path,
+    target: &Path,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<VerifiedStreams> {
+    check()?;
+    validate_base(source)?;
+    validate_base(target)?;
+    let mut handles = vec![(open(source, false)?, open(target, false)?)];
+    let streams = list(source, false)?;
+    if streams != list(target, false)? {
+        return Err(mismatch(
+            "원본과 대상의 스트림 이름 또는 크기가 다릅니다.",
+            target,
+        ));
+    }
+    let largest = streams.values().copied().max().unwrap_or_default();
+    let capacity = largest.min(CHUNK as u64) as usize;
+    let mut left = vec![0; capacity];
+    let mut right = vec![0; capacity];
+    for (name, &size) in &streams {
+        check()?;
+        let path = stream_path(target, name);
+        let (a, b) = if name.is_empty() {
+            &mut handles[0]
+        } else {
+            let pair = (
+                open(&stream_path(source, name), false)?,
+                open(&path, false)?,
+            );
+            handles.push(pair);
+            handles.last_mut().unwrap()
+        };
+        let mut remaining = size;
+        while remaining > 0 {
+            check()?;
+            let n = remaining.min(CHUNK as u64) as usize;
+            a.read_exact(&mut left[..n])?;
+            b.read_exact(&mut right[..n])?;
+            if left[..n] != right[..n] {
+                return Err(mismatch("원본과 대상의 데이터가 다릅니다.", &path));
+            }
+            remaining -= n as u64;
+        }
+        if a.read(&mut [0])? != 0 || b.read(&mut [0])? != 0 {
+            return Err(mismatch("검증 중 스트림 크기가 변경되었습니다.", &path));
+        }
+    }
+    // Re-enumerate after the last possible pause. Sharing protects the streams
+    // we opened but does not prevent creation of a previously unseen name.
+    check()?;
+    if streams != list(target, false)? || streams != list(source, false)? {
+        return Err(mismatch(
+            "검증 중 데이터 스트림 구성이 변경되었습니다.",
+            source,
+        ));
+    }
+    Ok(VerifiedStreams { _handles: handles })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        hash::{BuildHasher, RandomState},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_READ};
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> io::Result<Self> {
+            let id = RandomState::new().hash_one(std::process::id());
+            let dir = std::env::temp_dir().join(format!("blink-verify-streams-{id:016x}"));
+            fs::create_dir(&dir)?;
+            Ok(Self(dir))
+        }
+
+        fn pair(&self, data: &[u8]) -> io::Result<(PathBuf, PathBuf)> {
+            let source = self.0.join("원본.bin");
+            let target = self.0.join("대상.bin");
+            fs::write(&source, data)?;
+            fs::write(&target, data)?;
+            Ok((source, target))
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn empty_data_and_named_streams_are_verified_under_delete_guard() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let (source, target) = temp.pair(&[])?;
+        for base in [&source, &target] {
+            fs::write(stream_path(base, OsStr::new(":설명")), b"notes")?;
+            fs::write(stream_path(base, OsStr::new(":empty")), [])?;
+        }
+        let _source_guard = File::options()
+            .access_mode(FILE_GENERIC_READ | DELETE)
+            .share_mode(FILE_SHARE_READ)
+            .open(&source)?;
+        let _target_guard = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&target)?;
+        let pinned = verify_file(&source, &target, || Ok(()))?;
+        for base in [&source, &target] {
+            let ads = stream_path(base, OsStr::new(":설명"));
+            assert!(File::options().write(true).open(ads).is_err());
+        }
+        drop(pinned);
+        File::options()
+            .write(true)
+            .open(stream_path(&target, OsStr::new(":설명")))?;
+        Ok(())
+    }
+
+    #[test]
+    fn detects_missing_extra_resized_and_changed_streams() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let (source, target) = temp.pair(b"main")?;
+        let from = stream_path(&source, OsStr::new(":notes"));
+        let to = stream_path(&target, OsStr::new(":notes"));
+        fs::write(&from, b"abc")?;
+        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        fs::write(&to, b"abcd")?;
+        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        fs::write(&to, b"abd")?;
+        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        fs::write(&to, b"abc")?;
+        drop(verify_file(&source, &target, || Ok(()))?);
+        fs::write(stream_path(&target, OsStr::new(":extra")), [])?;
+        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert_eq!(fs::read(from)?, b"abc");
+        Ok(())
+    }
+
+    #[test]
+    fn checks_last_partial_chunk_and_releases_handles_on_interrupt() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let mut data = vec![0x71; CHUNK * 4 + 7];
+        let (source, target) = temp.pair(&data)?;
+        let mut checks = 0;
+        let result = verify_file(&source, &target, || {
+            checks += 1;
+            if checks >= 4 {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(e) if e.kind() == ErrorKind::Interrupted));
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(&target, data)?;
+        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        File::options().write(true).open(source)?;
+        Ok(())
+    }
+
+    #[test]
+    fn detects_stream_added_during_verification() -> io::Result<()> {
+        let temp = Temp::new()?;
+        let (source, target) = temp.pair(b"main")?;
+        let mut checks = 0;
+        let result = verify_file(&source, &target, || {
+            checks += 1;
+            if checks == 3 {
+                fs::write(stream_path(&source, OsStr::new(":late")), b"new")?;
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(e) if e.kind() == ErrorKind::InvalidData));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_directory_ads_and_malformed_stream_names() -> io::Result<()> {
+        let temp = Temp::new()?;
+        ensure_plain_directory(&temp.0)?;
+        fs::write(stream_path(&temp.0, OsStr::new(":notes")), b"keep")?;
+        assert!(ensure_plain_directory(&temp.0).is_err());
+        for name in [
+            ":bad:$DATA",
+            ":a/b:$DATA\0",
+            ":..\\escape:$DATA\0",
+            ":x:y:$DATA\0",
+            ":x:$EA\0",
+        ] {
+            assert!(stream_name(&name.encode_utf16().collect::<Vec<_>>()).is_err());
+        }
+        Ok(())
+    }
+}

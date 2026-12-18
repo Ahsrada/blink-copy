@@ -24,7 +24,7 @@ fn check_full_queue(buffer: &mut [u8]) {
             .into_iter()
             .enumerate()
         {
-            let file = prepare(item, buffer).unwrap();
+            let file = prepare(item, buffer, &Progress::default()).unwrap();
             if i == 0 && !buffer.is_empty() {
                 assert!(buffer.iter().all(|&b| b == 0xab));
             }
@@ -117,7 +117,10 @@ fn cancellation_while_waiting_for_a_copy_slot_releases_the_source() {
             .pop()
             .unwrap();
         let (errors, result) = mpsc::channel();
-        let mut task = (prepare(item, &mut []).unwrap(), errors);
+        let mut task = (
+            prepare(item, &mut [], &Progress::default()).unwrap(),
+            errors,
+        );
         let slots = Arc::new(slots::Slots::new(1));
         let busy = slots.acquire();
         let waiting = Arc::clone(&slots);

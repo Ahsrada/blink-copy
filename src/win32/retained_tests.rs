@@ -29,6 +29,74 @@ impl Drop for TempDir {
 }
 
 #[test]
+fn cumulative_stream_counts_never_regress_or_double_count() {
+    let state = Progress::default();
+    state.enable_tracking();
+    state.current_bytes.store(123, Relaxed);
+    let context = Context {
+        state: &state,
+        retain: false,
+        created: OnceLock::new(),
+        transferred: AtomicU64::new(0),
+        tracked: state.track(Path::new("input.bin")),
+    };
+    for sent in [8, 8, 2, 12, 9] {
+        context.record(sent, 16);
+    }
+    assert_eq!(state.current_bytes.load(Relaxed), 123 + 12);
+    assert_eq!(state.current_file(), Some(("input.bin".into(), 12, 16)));
+}
+
+#[test]
+fn copyfile2_pause_can_resume_or_cancel_the_original_stage() -> io::Result<()> {
+    for cancel in [false, true] {
+        let root = TempDir::new()?;
+        let [source, temp, target] = root.paths();
+        let contents = b"original";
+        fs::write(&source, contents)?;
+        let state = Progress::default();
+        state.enable_tracking();
+        state.set_paused(true);
+        // Call CopyFile2 directly through copy_new to bypass the pipeline's
+        // pre-copy check and stop specifically inside the progress callback.
+        let (snapshot, result) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| copy_new(&source, &temp, &state, true));
+            let start = std::time::Instant::now();
+            let snapshot = loop {
+                let current = state.current_file();
+                if matches!(current, Some((_, _, 1..)))
+                    || worker.is_finished()
+                    || start.elapsed() >= Duration::from_secs(5)
+                {
+                    break current;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            // Always release the scoped worker before asserting on the snapshot.
+            if cancel {
+                state.cancel();
+            } else {
+                state.set_paused(false);
+            }
+            (snapshot, worker.join().unwrap())
+        });
+        assert_eq!(snapshot, Some((source.clone(), 0, contents.len() as u64)));
+        assert!(state.current_file().is_none());
+        assert_eq!(state.current_bytes.load(Relaxed), 0);
+        if cancel {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert!(!temp.try_exists()?);
+        } else {
+            drop(result?);
+            assert_eq!(fs::read(&temp)?, contents);
+        }
+        assert!(!target.try_exists()?);
+        assert_eq!(fs::read(&source)?, contents);
+    }
+    Ok(())
+}
+
+#[test]
 fn staged_handle_blocks_outside_writes_deletion_and_rename() -> io::Result<()> {
     let root = TempDir::new()?;
     let [source, temp, target] = root.paths();

@@ -11,8 +11,9 @@ mod copy {
 #[path = "../src/storage.rs"]
 mod storage;
 #[allow(dead_code)]
-#[path = "../src/win32.rs"]
-mod win32;
+mod win32 {
+    include!("../src/win32.rs");
+}
 
 use common::{Manifest, Result, SMALL_BYTES, SOURCE, check_dir, create_source, verify};
 use std::{

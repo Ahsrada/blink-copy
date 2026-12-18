@@ -43,8 +43,10 @@ struct Prepared {
 
 // Hold the source open from preflight through the non-replacing rename. Reads
 // warm the system cache; only CopyFile2 moves the streams and file metadata.
-fn prepare(item: Item, buffer: &mut [u8]) -> io::Result<Prepared> {
-    let (mut source, metadata) = pin(&item.source, FILE_SHARE_READ)?;
+fn prepare(item: Item, buffer: &mut [u8], progress: &Progress) -> io::Result<Prepared> {
+    let (mut source, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+        progress.remember_failure(&item.source, &item.target, None, None, e);
+    })?;
     let len = metadata.len();
     if !metadata.is_file() || len > SMALL_LIMIT {
         return Err(at(
@@ -202,7 +204,7 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             return self.drain(None);
         }
         self.progress.check()?;
-        let job = prepare(item, &mut self.buffer)?;
+        let job = prepare(item, &mut self.buffer, self.progress)?;
         self.progress.check()?;
         let errors = self.group.as_ref().unwrap().0.clone();
         self.queue
@@ -240,7 +242,7 @@ impl<'s, 'env> Pipeline<'s, 'env> {
         self.drain(None)?;
         for item in self.waiting.drain(..) {
             self.progress.check()?;
-            let job = prepare(item, &mut [])?;
+            let job = prepare(item, &mut [], self.progress)?;
             self.progress.check()?;
             copy_file(&job.item, job.len, self.progress, self.local_ntfs, None)?;
         }
