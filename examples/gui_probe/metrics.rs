@@ -3,15 +3,21 @@ use super::{
     common::{Manifest, Result},
 };
 use serde_json::{Value, json};
-use std::{io, os::windows::io::AsRawHandle, process::Child, ptr, time::Duration};
+use std::{
+    io,
+    os::windows::io::AsRawHandle,
+    process::Child,
+    ptr,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::{
-    Foundation::FILETIME,
+    Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
         ProcessStatus::{
             K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
         },
-        Threading::{GetProcessHandleCount, GetProcessTimes},
+        Threading::{GetProcessHandleCount, GetProcessTimes, WaitForSingleObject},
     },
 };
 
@@ -65,9 +71,14 @@ pub(super) struct Sample {
     pub(super) failed_pings: usize,
     pub(super) overwrite_disabled: Option<bool>,
     pub(super) paused_files: Option<usize>,
+    pub(super) paused_close_declined: bool,
+    pub(super) close_confirmed_at: Option<Instant>,
+    confirm_to_exit_ms: Option<f64>,
     pub(super) resumed_files: Option<usize>,
     pub(super) cancel_to_stopped_ms: Option<f64>,
     pub(super) titles: Vec<String>,
+    pub(super) windows: Vec<&'static str>,
+    pub(super) progress_capture: Option<Value>,
     accepted_ms: Option<f64>,
     samples: usize,
     peak_handles: u32,
@@ -76,6 +87,21 @@ pub(super) struct Sample {
 }
 
 impl Sample {
+    pub(super) fn wait_for_close(&mut self, child: &Child, confirmed: Instant) -> Result<()> {
+        // SAFETY: Child keeps its process handle alive. The bounded wait
+        // avoids adding the usual 12 ms polling delay to cancellation.
+        match unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) } {
+            WAIT_OBJECT_0 => {
+                self.confirm_to_exit_ms = Some(ms(confirmed.elapsed()));
+                Ok(())
+            }
+            WAIT_TIMEOUT => {
+                Err("취소 확인 후 10초 안에 시험 프로세스가 종료되지 않았습니다.".into())
+            }
+            _ => Err(io::Error::last_os_error().into()),
+        }
+    }
+
     pub(super) fn accept(&mut self, accepted: i64) -> Result<()> {
         let mut hz = 0;
         // SAFETY: the frequency output slot remains live for this call.
@@ -136,7 +162,7 @@ impl Sample {
             "verified_target_files":verify.as_ref().ok().map(|out| out.files.len()),
             "spawn_to_enqueued_ms":self.accepted_ms,"process_lifetime_ms":self.lifetime_ms,
             "first_output_dir_ms":self.first_output_ms,"first_visible_ms":self.first_visible_ms,
-            "titles":self.titles,
+            "titles":self.titles,"windows":self.windows,
             "pause_samples_files":self.paused_files,"after_resume_files":self.resumed_files,
             "confirm_to_cancelled_ms":self.cancel_to_stopped_ms,
             "wm_null":{"samples":n,"timeouts_or_errors":self.failed_pings,
@@ -149,8 +175,15 @@ impl Sample {
         if case == Case::Duplicate {
             report["overwrite_disabled"] = json!(self.overwrite_disabled);
         }
+        if case == Case::Cancel {
+            report["paused_close_declined"] = json!(self.paused_close_declined);
+            report["confirm_to_exit_ms"] = json!(self.confirm_to_exit_ms);
+        }
         if case == Case::Queue && verify.is_ok() {
             report["queued_target_absent"] = json!(true);
+        }
+        if case.progress_capture() {
+            report["progress_capture"] = self.progress_capture.take().unwrap_or(Value::Null);
         }
         report
     }

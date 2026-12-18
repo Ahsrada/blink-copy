@@ -345,12 +345,30 @@ struct Existing {
     approval: Result<Approval, &'static str>,
 }
 
+// Only committed top-level changes escape the engine. Observers cannot
+// authorize writes, acknowledge a move, or turn a notification into failure.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Change<'a> {
+    Published {
+        source: &'a Path,
+        target: &'a Path,
+        directory: bool,
+        replaced: bool,
+        renamed: bool,
+    },
+    Removed {
+        source: &'a Path,
+        directory: bool,
+    },
+}
+
 struct Job<'a, F> {
     req: &'a Request,
     state: &'a Progress,
     policy: Policy,
     ask: F,
-    destination_id: FileId,
+    destination: &'a copy::Destination,
+    changed: &'a mut dyn FnMut(Change<'_>),
     pending: Vec<staged::Removal>,
     published: HashSet<FileId>,
 }
@@ -422,7 +440,8 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         Ok(decision.action)
     }
 
-    fn transfer_root(&mut self, root: &Root, dest: &Path) -> io::Result<()> {
+    fn transfer_root(&mut self, root: &Root) -> io::Result<()> {
+        let dest = &self.destination.path;
         let mut stack = Vec::new();
         let mut current = Some((root.path.clone(), dest.to_owned(), Some(root)));
         while let Some((src, parent, selection)) = current.take() {
@@ -518,9 +537,8 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                     Err(e) => return Err(e),
                 }
                 let result = self.apply(&src, id, &meta, &target, selection, approved.as_ref());
-                match result {
-                    Ok(Some(frame)) => stack.push(frame),
-                    Ok(None) => {}
+                let frame = match result {
+                    Ok(frame) => frame,
                     Err(e)
                         if keep_both
                             && e.kind() == ErrorKind::AlreadyExists
@@ -542,6 +560,34 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
                         }
                         return Err(issue(e.kind(), &src, &e.to_string()));
                     }
+                };
+                if selection.is_some() {
+                    let renamed = self.req.operation == Operation::Move
+                        && frame.is_none()
+                        && win32::same_volume(&id, &self.destination.id);
+                    (self.changed)(Change::Published {
+                        source: &src,
+                        target: &target,
+                        directory: meta.is_dir(),
+                        replaced: approved.is_some(),
+                        renamed,
+                    });
+                }
+                if let Some(frame) = frame {
+                    // The selected folder now exists. Hand its open guards and
+                    // iterator to the bounded pipeline without planning it again.
+                    if frame.planned_copy {
+                        return self.destination.copy_contents(
+                            (
+                                frame.entries,
+                                frame.target,
+                                frame.source_guard,
+                                frame.target_guard,
+                            ),
+                            self.state,
+                        );
+                    }
+                    stack.push(frame);
                 }
                 break;
             }
@@ -570,12 +616,9 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
         root: Option<&Root>,
         approval: Option<&Approval>,
     ) -> io::Result<Option<Frame>> {
-        let dest_parent = target
-            .parent()
-            .ok_or_else(|| Error::other("대상 폴더 없음"))?;
         let moving = self.req.operation == Operation::Move;
         let merging = meta.is_dir() && approval.is_some();
-        if moving && !merging && win32::same_volume(&id, &self.destination_id) {
+        if moving && !merging && win32::same_volume(&id, &self.destination.id) {
             let (files, bytes) = match root {
                 Some(r) => (r.files, r.bytes),
                 None if meta.is_dir() => count(src, self.state)?,
@@ -589,20 +632,44 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             self.state.bytes.fetch_add(bytes, Relaxed);
             return Ok(None);
         }
-        let (pin, info) = copy::pin(
-            src,
-            FILE_SHARE_READ | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
-        )?;
-        if win32::handle_id(&pin)? != id || info.is_dir() != meta.is_dir() {
-            return Err(issue(ErrorKind::InvalidData, src, "원본이 변경되었습니다."));
-        }
-        if !moving
+        let planned_copy = root.is_some()
+            && !moving
             && !self.req.verify
             && approval.is_none()
-            && target.file_name() == src.file_name()
-            && root.is_some()
+            && target.file_name() == src.file_name();
+        let (pin, info) = copy::pin(
+            src,
+            FILE_SHARE_READ
+                | if meta.is_dir() && !planned_copy {
+                    FILE_SHARE_WRITE
+                } else {
+                    0
+                },
+        )?;
+        if win32::handle_id(&pin)? != id
+            || info.is_dir() != meta.is_dir()
+            || root.is_some_and(|r| r.source != Selected::new(id, &info))
         {
-            copy::copy(&[src.to_owned()], dest_parent, self.state)?;
+            return Err(issue(ErrorKind::InvalidData, src, "원본이 변경되었습니다."));
+        }
+        // Recheck the paths after a possible queue or conflict wait. Holding
+        // the leaf alone does not verify its ancestors or the destination path.
+        if planned_copy {
+            let dest = &self.destination.path;
+            if copy::checked_root(src)? != src
+                || copy::checked_root(dest)? != *dest
+                || win32::file_id(dest)? != self.destination.id
+            {
+                return Err(issue(
+                    ErrorKind::InvalidData,
+                    src,
+                    "원본 또는 대상 경로가 변경되었습니다.",
+                ));
+            }
+        }
+        if planned_copy && info.is_file() {
+            self.destination
+                .copy_pinned(src, target, (pin, info), self.state)?;
             self.published.insert(win32::file_id(target)?);
             return Ok(None);
         }
@@ -626,8 +693,9 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
             return Ok(Some(Frame {
                 entries: fs::read_dir(src)?,
                 target: target.to_owned(),
-                _source: pin,
-                _dest: dest_pin,
+                planned_copy,
+                source_guard: pin,
+                target_guard: dest_pin,
                 skipped: self.state.skipped.load(Relaxed),
                 removal: staged::Removal::new(src, id, target, dest_id, true),
             }));
@@ -654,8 +722,9 @@ impl<F: FnMut(&Conflict) -> io::Result<Decision>> Job<'_, F> {
 struct Frame {
     entries: fs::ReadDir,
     target: PathBuf,
-    _source: File,
-    _dest: File,
+    planned_copy: bool,
+    source_guard: File,
+    target_guard: File,
     skipped: u64,
     removal: staged::Removal,
 }
@@ -665,7 +734,7 @@ pub(crate) fn run(
     state: &Progress,
     resolve: impl FnMut(&Conflict) -> io::Result<Decision>,
 ) -> io::Result<()> {
-    run_checked(req, state, None, None, resolve)
+    run_checked(req, state, None, None, resolve, |_| {})
 }
 
 pub(crate) fn run_checked(
@@ -674,23 +743,23 @@ pub(crate) fn run_checked(
     retry: Option<&copy::retry::Retry>,
     selected: Option<&Selection>,
     resolve: impl FnMut(&Conflict) -> io::Result<Decision>,
+    mut changed: impl FnMut(Change<'_>),
 ) -> io::Result<()> {
     let outcome = (|| {
         state.check()?;
         let _guards = retry.map(copy::retry::Retry::validate).transpose()?;
-        let dest = copy::checked_root(&req.destination)?;
-        let destination = copy::pin_destination(&dest)?;
-        let destination_id = win32::handle_id(&destination)?;
-        if selected.is_some_and(|s| s.dest != destination_id) {
+        let destination = copy::Destination::open(&req.destination)?;
+        let dest = &destination.path;
+        if selected.is_some_and(|s| s.dest != destination.id) {
             return Err(issue(
                 ErrorKind::InvalidData,
-                &dest,
+                dest,
                 "대기 중 대상 폴더가 바뀌었습니다. 다시 선택하세요.",
             ));
         }
-        let roots = plan(req, &dest, state, selected)?;
+        let roots = plan(req, dest, state, selected)?;
         if let Some(retry) = retry
-            && !matches!(roots.as_slice(),[root] if root.source.id==retry.source_id() && root.path==retry.source && dest==retry.destination)
+            && !matches!(roots.as_slice(),[root] if root.source.id==retry.source_id() && root.path==retry.source && *dest==retry.destination)
         {
             return Err(issue(
                 ErrorKind::InvalidData,
@@ -703,12 +772,13 @@ pub(crate) fn run_checked(
             state,
             policy: req.policy,
             ask: resolve,
-            destination_id,
+            destination: &destination,
+            changed: &mut changed,
             pending: Vec::new(),
             published: HashSet::new(),
         };
         for (index, root) in roots.iter().enumerate() {
-            let result = job.transfer_root(root, &dest);
+            let result = job.transfer_root(root);
             if let Err(e) = result {
                 let remaining = roots.len() - index - 1;
                 let mut message = format!("{e}");
@@ -727,6 +797,12 @@ pub(crate) fn run_checked(
         // every selected item is safely published. Children precede directories.
         for item in job.pending {
             item.finish(state)?;
+            if item.target.parent() == Some(dest.as_path()) {
+                (job.changed)(Change::Removed {
+                    source: &item.source,
+                    directory: item.dir,
+                });
+            }
         }
         Ok(())
     })();

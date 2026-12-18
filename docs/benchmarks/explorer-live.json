@@ -1,0 +1,322 @@
+{
+  "date_local": "2026-12-19",
+  "host": "Windows 10 Enterprise 22H2 x64 19045.6456",
+  "explorer_version": "10.0.19041.4522",
+  "saetta": {
+    "version": "1.4.9.0 x64",
+    "static_reference": "saetta-1.4.9-shell.json",
+    "sha256_rechecked": 5,
+    "initial": {
+      "KeyboardPaste": false,
+      "KeyboardDelete": false,
+      "agent_startup_state": 0,
+      "StartWithWindows": null,
+      "Saetta": 0,
+      "SaettaCopy": 0,
+      "SaettaShellExtension_in_dllhost": true
+    },
+    "final": {
+      "KeyboardPaste": false,
+      "KeyboardDelete": false,
+      "agent_startup_state": 0,
+      "StartWithWindows": null,
+      "Saetta": 0,
+      "SaettaCopy": 0,
+      "SaettaShellExtension_in_dllhost": true
+    }
+  },
+  "explorer": {
+    "volume": "D: NTFS",
+    "root": "BCprobe-31d59127",
+    "bytes_per_file": 65536,
+    "history_start_offset": 30327,
+    "phase": "Observed after each route and before the corresponding Ctrl+Z trials",
+    "routes": [
+      {
+        "sample": "Sample-OFF-Drag.bin",
+        "sha256": "6a139e87eaaaba98b5f094da0df0c401a62ef33ee6f6f49b68ce1129ce2aac42",
+        "source": "absent",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-OFF-Key.bin",
+        "sha256": "fd2eb672f419b46463a51b455056502c58cfdfbec1ce1a3abe47bbadbaa85268",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-OFF-Menu.bin",
+        "sha256": "bde7b75a732cd09ac5b39c28f7491293f4399cb83f615ed5ee6620b826d18c18",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-ON-Drag.bin",
+        "sha256": "35b8025054ce1ba3b5fc8e1b82d4d3e7e12e3f87d8cb57f33e78be2976df2cb4",
+        "source": "absent",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-ON-Key.bin",
+        "sha256": "7b064efc5ff77115aebee6402008392b243fb4224cfb713b4c68fb0df0ac2d09",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 1
+      },
+      {
+        "sample": "Sample-ON-Menu.bin",
+        "sha256": "b3e8acb7c5a57b4bddaf7d269bed07c44fdf83b3f5018cd039766cee8056f73c",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-OFF-Bg.bin",
+        "sha256": "2cbb4e9eda11e2d96cfa596986dc085784d3f5cf0b6f2e78d65264dcbd62aedd",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-OFF-Ribbon.bin",
+        "sha256": "c0654eb30edff1d1856b4dd87b564b477648130105951a646bd534c8a012ee14",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-OFF-Cut.bin",
+        "sha256": "69c6f60ec21f7d5676ae4a9e625c3a655bf6ae9e62d47a049a7187fd78fe0c14",
+        "source": "absent",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-ON-Bg.bin",
+        "sha256": "5926f7096398cfb8c1141e46f07b1461cd513ce75850eb64218f1c003f7cfc13",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-ON-Ribbon.bin",
+        "sha256": "92da2b0409a6ea18a26c975d7dfe047cf49800325f10e72d7bd3a34cc5697c58",
+        "source": "matched",
+        "destination": "matched",
+        "saetta_records": 0
+      },
+      {
+        "sample": "Sample-ON-Cut.bin",
+        "sha256": "6f3bad1c82cb2c2298a715bf58de56f0f41cf8cb8292c679dd8823f7ef273233",
+        "source": "absent",
+        "destination": "matched",
+        "saetta_records": 1
+      }
+    ],
+    "history": [
+      {
+        "sample": "Sample-ON-Key.bin",
+        "k": 0,
+        "r": 0,
+        "err": 0,
+        "files": 1,
+        "bytes": 65536
+      },
+      {
+        "sample": "Sample-ON-Cut.bin",
+        "k": 1,
+        "r": 0,
+        "err": 0,
+        "files": 1,
+        "bytes": 65536,
+        "ren": 65536
+      }
+    ]
+  },
+  "standalone": {
+    "file_list": {
+      "candidate": true,
+      "errors": 0,
+      "filesystem_views": 2,
+      "focus": "file_list_class",
+      "focused_views": 1,
+      "no_path": 0,
+      "shell_entries": 2,
+      "stable_focus": true,
+      "test_folder_matches": 1
+    },
+    "address_bar": {
+      "candidate": false,
+      "errors": 0,
+      "filesystem_views": 2,
+      "focus": "not_file_list",
+      "focused_views": 0,
+      "no_path": 0,
+      "shell_entries": 2,
+      "stable_focus": false,
+      "test_folder_matches": 1
+    },
+    "wrong_folder": {
+      "candidate": false,
+      "errors": 0,
+      "filesystem_views": 2,
+      "focus": "file_list_class",
+      "focused_views": 1,
+      "no_path": 0,
+      "shell_entries": 2,
+      "stable_focus": true,
+      "test_folder_matches": 0
+    },
+    "drop_target_on_own_window": {
+      "absent": "0x80040100",
+      "destroyed": true,
+      "duplicate": "0x80040101",
+      "initial": "0x00000000",
+      "release": "0x00000000",
+      "retry": "0x00000000",
+      "revoke": "0x00000000"
+    }
+  },
+  "shell_operations_without_record": [
+    {
+      "aborted": null,
+      "callbacks": [],
+      "flags": "0x20900604",
+      "operation": "CopyItem",
+      "perform_result": null,
+      "performed": false,
+      "post_move_result": null,
+      "undo_invoked": false
+    },
+    {
+      "aborted": false,
+      "callbacks": [
+        "StartOperations",
+        "PostCopyItem",
+        "FinishOperations"
+      ],
+      "flags": "0x00900604",
+      "operation": "CopyItem",
+      "perform_result": "0x00000000",
+      "performed": true,
+      "post_move_result": null,
+      "undo_invoked": false
+    },
+    {
+      "bytes_equal": true,
+      "case": "copy",
+      "input_identity_retained_at_destination": false,
+      "queued_only_unchanged": true,
+      "source_preserved": true
+    },
+    {
+      "aborted": null,
+      "callbacks": [],
+      "flags": "0x20900604",
+      "operation": "MoveItem",
+      "perform_result": null,
+      "performed": false,
+      "post_move_result": null,
+      "undo_invoked": false
+    },
+    {
+      "aborted": false,
+      "callbacks": [
+        "StartOperations",
+        "PostMoveItem",
+        "failed",
+        "FinishOperations"
+      ],
+      "flags": "0x00900604",
+      "operation": "MoveItem",
+      "perform_result": "0x80270027",
+      "performed": true,
+      "post_move_result": "0x80270027",
+      "undo_invoked": false
+    },
+    {
+      "case": "guarded_stage",
+      "rejected": "COPYENGINE_E_SHARING_VIOLATION_SRC",
+      "stage_preserved": true
+    },
+    {
+      "aborted": false,
+      "callbacks": [
+        "StartOperations",
+        "PostMoveItem",
+        "FinishOperations"
+      ],
+      "flags": "0x00900604",
+      "operation": "MoveItem",
+      "perform_result": "0x00000000",
+      "performed": true,
+      "post_move_result": "0x00270008",
+      "undo_invoked": false
+    },
+    {
+      "bytes_equal": true,
+      "case": "stage",
+      "input_identity_retained_at_destination": true,
+      "queued_only_unchanged": true,
+      "source_preserved": true
+    }
+  ],
+  "mixed_undo": {
+    "first": "Sample-ON-Cut.bin",
+    "second": {
+      "name": "Blink-Undo-1797612716910503600.txt",
+      "blake3": "9a3be9b5e85c81c0abc81099f9f0c7cf3c100e1c757717abde9d722f625dd61e",
+      "size": 49,
+      "file_index": "00400000001785E1",
+      "probe_before_ctrl_z": {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PostMoveItem",
+          "FinishOperations"
+        ],
+        "flags": "0x20900604",
+        "operation": "MoveItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_move_result": "0x00270008",
+        "undo_invoked": false
+      }
+    },
+    "before": "Explorer menu showed Undo Move",
+    "after_ctrl_z_saetta_on": {
+      "first": "source restored, SHA-256 matched, destination absent",
+      "second": "destination only, bytes and file ID matched"
+    },
+    "after_ctrl_z_saetta_off": {
+      "second": "source only, bytes and file ID matched"
+    }
+  },
+  "blink_undo": {
+    "first": "Sample-OFF-Cut.bin",
+    "second": "Blink-Try/Sample-OFF-Key.bin",
+    "command": "blink-copy.exe copy --verify",
+    "exe_sha256": "3d26c2af0db897bae1c9df14a0ed14924cc79f9d5aae76ecb92cc0b8eee4f30a",
+    "menu_before_and_after_copy": "Undo Move",
+    "after_ctrl_z": {
+      "first": "source restored, SHA-256 matched, destination absent",
+      "second": "source and destination retained",
+      "destination_sha256": "fd2eb672f419b46463a51b455056502c58cfdfbec1ce1a3abe47bbadbaa85268"
+    }
+  },
+  "not_tested": [
+    "right-button drag in Explorer",
+    "cross-volume drag",
+    "Windows 11",
+    "undo of Shell CopyItem",
+    "automatic Ctrl+V interception by Blink Copy"
+  ],
+  "cleaned_up": [
+    "Verified 22 generated files and 17 generated directories.",
+    "Two private test roots removed."
+  ]
+}

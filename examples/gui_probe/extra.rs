@@ -1,22 +1,17 @@
 //! Optional functional checks, kept out of the timed "all" comparisons.
 use super::*;
 
-const NEW_JOB: i32 = 101;
+const JOB_LIST: i32 = 102;
 const SETTINGS: i32 = 103;
 const SOURCES: i32 = 105;
 const DEST: i32 = 111;
 const OP: i32 = 113;
 const START: i32 = 115;
 const JOBS: i32 = 116;
-const SUMMARY: i32 = 117;
 const COUNT: i32 = 119;
-const SOURCE_PATH: i32 = 121;
-const TARGET_PATH: i32 = 122;
-const TIMING: i32 = 128;
 const KEEP: i32 = 134;
 const REPLACE: i32 = 136;
 const ERROR: i32 = 137;
-const DETAILS: i32 = 138;
 const RETRY: i32 = 142;
 const VERIFY: i32 = 144;
 const THEME: i32 = 147;
@@ -111,20 +106,36 @@ impl Driver {
             (Pausing, "일시정지") => self.transition(Paused(Instant::now())),
             (Paused(_), "일시정지") if settled => {
                 stats.paused_files = Some(data.completed()?.files.len());
-                if self.click(main, NEW_JOB, Some("새 작업"))? {
-                    self.transition(Form);
+                self.post_progress(main, ProgressCommand::NewJob)?;
+                self.transition(Form);
+            }
+            (CheckPaused, "일시정지") if settled => {
+                self.post_progress(main, ProgressCommand::NewJob)?;
+                self.transition(CheckDraft);
+            }
+            (CheckDraft, "새 작업") if settled => {
+                if self.text(self.item(main, SOURCES, "Edit")?).as_deref()
+                    != Some(data.batch_input()?.as_str())
+                    || self.text(self.item(main, DEST, "Edit")?).as_deref()
+                        != data.destination.to_str()
+                    || self.send(self.item(main, OP, "ComboBox")?, CB_GETCURSEL, 0, 0)? != 0
+                {
+                    return Err("진행 창을 거친 후 새 작업의 입력값이 달라졌습니다.".into());
+                }
+                if self.click(main, START, Some("복사 시작"))? {
+                    self.transition(Copying);
                 }
             }
             (Copying, "대기 중") if settled => {
                 self.selected_job(main, 1)?;
-                let summary = self.item(main, SUMMARY, "Static")?;
-                if self.text(summary).as_deref() != Some("대기 중") {
-                    return Err("두 번째 작업에 대기 중 표시가 없습니다.".into());
+                let graph = self.item(main, GRAPH, "Static")?;
+                if self.text(graph).as_deref().and_then(|s| s.lines().next()) != Some("대기 중")
+                {
+                    return Err("두 번째 작업의 그래프에 대기 중 표시가 없습니다.".into());
                 }
                 data.check_queue_target()?;
-                if self.click(main, CANCEL, Some("작업 취소"))? {
-                    self.transition(Confirming);
-                }
+                self.post_progress(main, ProgressCommand::CancelSelection)?;
+                self.transition(Confirming);
             }
             // Answer only a cancellation prompt that identifies the queued
             // second copy. Never confirm a general cancellation of both jobs.
@@ -204,11 +215,7 @@ impl Driver {
                     ((CBN_SELCHANGE as usize) << 16) | THEME as usize,
                     theme as isize,
                 )?;
-                if !self.click(
-                    main,
-                    VERIFY,
-                    Some("새 복사 작업에서 파일 내용과 추가 스트림 검증"),
-                )? {
+                if !self.click(main, VERIFY, Some("복사 후 파일 내용 검증"))? {
                     return Err("검증 선택 실패".into());
                 }
                 self.transition(Configured);
@@ -256,6 +263,13 @@ impl Driver {
                     DEST,
                     data.destination.to_str().ok_or("대상 인코딩 오류")?,
                 )?;
+                if data.case == Case::Queue {
+                    if !self.click(main, JOB_LIST, Some("작업 목록"))? {
+                        return Err("새 작업에서 진행 창으로 돌아갈 수 없습니다.".into());
+                    }
+                    self.transition(CheckPaused);
+                    return Ok(());
+                }
                 if self.send(self.item(main, OP, "ComboBox")?, CB_GETCURSEL, 0, 0)? != 0
                     || !self.click(main, START, Some("복사 시작"))?
                 {

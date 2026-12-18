@@ -1,4 +1,4 @@
-# Build the standalone GUI executable with the pinned local Rust toolchain.
+# Build the GUI executable and its optional Explorer extension together.
 # No installation, registry updates, execution of the package or network access.
 [CmdletBinding()]
 param()
@@ -54,9 +54,11 @@ try {
     foreach ($path in @($target, "$target\candidate", "$target\candidate\release", "$target\dist")) {
         if (Test-Path -LiteralPath $path) { Assert-OrdinaryDirectory $path }
     }
-    & .\rust.cmd cargo build --frozen --release --target-dir target\candidate --bin blink-copy --features desktop
+    & .\rust.cmd cargo build --frozen --release --target-dir target\candidate --bin blink-copy --lib --features desktop
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
     $exe = Get-Item -LiteralPath "$target\candidate\release\blink-copy.exe"
+    $dll = Get-Item -LiteralPath "$target\candidate\release\blink_copy_shell.dll"
+    if ($dll.Length -eq 0) { throw 'The Explorer extension is empty' }
     $version = $exe.VersionInfo.ProductVersion
     if ($exe.VersionInfo.ProductName -cne 'Blink Copy' -or $version -notmatch '^\d+\.\d+\.\d+$') {
         throw 'Expected Blink Copy Windows version information'
@@ -71,7 +73,9 @@ try {
     $folder = Join-Path $release $base
     [void](New-Item -ItemType Directory -Path $folder)
     $packed = Join-Path $folder 'blink-copy.exe'
+    $packedDll = Join-Path $folder 'blink_copy_shell.dll'
     Copy-PackageFile $exe.FullName $packed
+    Copy-PackageFile $dll.FullName $packedDll
     Copy-PackageFile "$project\docs\guide.md" "$folder\guide.md"
     Copy-PackageFile "$project\docs\third-party.md" "$folder\third-party.md"
     [void](New-Item -ItemType Directory -Path "$folder\licenses")
@@ -91,14 +95,18 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
     Test-PackageArchive $zip $folder
     $exeDigest = (Get-FileHash -LiteralPath $packed -Algorithm SHA256).Hash
+    $dllDigest = (Get-FileHash -LiteralPath $packedDll -Algorithm SHA256).Hash
     $zipDigest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    $lines = @("$zipDigest  $base.zip","$exeDigest  $base/blink-copy.exe")
+    $lines = @("$zipDigest  $base.zip","$exeDigest  $base/blink-copy.exe","$dllDigest  $base/blink_copy_shell.dll")
     [IO.File]::WriteAllLines("$release\SHA256SUMS.txt", [string[]]$lines, [Text.Encoding]::ASCII)
     [pscustomobject]@{
         Version = $version
         Exe = $packed
         ExeBytes = $exe.Length
         ExeSHA256 = $exeDigest
+        Dll = $packedDll
+        DllBytes = $dll.Length
+        DllSHA256 = $dllDigest
         Zip = $zip
         ZipBytes = (Get-Item -LiteralPath $zip).Length
         ZipSHA256 = $zipDigest

@@ -1,0 +1,168 @@
+{
+  "date": "2026-12-19",
+  "trial": "manual-02",
+  "os": "Windows 10 Enterprise x64 19045.6456",
+  "source": "D: HDD NTFS",
+  "destination": "E: SSD NTFS",
+  "timeOrigin": "IShellExtInit::Initialize entry, microseconds. No timestamps for Explorer's built-in copy or screen repaint.",
+  "files": [
+    {
+      "file": "01-Windows.bin",
+      "size": 2097152,
+      "sha256": "E89EC11753AD1120F04F1DD029ADF8758F8C57AAB829156939C91F2AEB040502",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": false
+    },
+    {
+      "file": "02-Windows-1.bin",
+      "size": 4096,
+      "sha256": "F64020B1515733A26EB0056E33E40F457D1019B783586B29BC6C65C001E4CF60",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": false
+    },
+    {
+      "file": "02-Windows-2.bin",
+      "size": 16384,
+      "sha256": "410D24096A5E0BAD36F3D592D3B49E1C60DD42B2C7DC8E6D2D9248E22AFE6172",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": false
+    },
+    {
+      "file": "02-Windows-3.bin",
+      "size": 65536,
+      "sha256": "CAB62680F7E2A27CF6708C262FB8966DB8286150B82DCC4EAF9DB75B3ED4E8A8",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": false
+    },
+    {
+      "file": "02-Windows-4.bin",
+      "size": 262144,
+      "sha256": "5707A6C9BE415F7D782ABB8AE6FED2A9FD92AE00C15B81102B20955B7922D93E",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": false
+    },
+    {
+      "file": "03-Blink.bin",
+      "size": 2097152,
+      "sha256": "E89EC11753AD1120F04F1DD029ADF8758F8C57AAB829156939C91F2AEB040502",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": true
+    },
+    {
+      "file": "04-Blink-1.bin",
+      "size": 4096,
+      "sha256": "F64020B1515733A26EB0056E33E40F457D1019B783586B29BC6C65C001E4CF60",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": true
+    },
+    {
+      "file": "04-Blink-2.bin",
+      "size": 16384,
+      "sha256": "410D24096A5E0BAD36F3D592D3B49E1C60DD42B2C7DC8E6D2D9248E22AFE6172",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": true
+    },
+    {
+      "file": "04-Blink-3.bin",
+      "size": 65536,
+      "sha256": "CAB62680F7E2A27CF6708C262FB8966DB8286150B82DCC4EAF9DB75B3ED4E8A8",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": true
+    },
+    {
+      "file": "04-Blink-4.bin",
+      "size": 262144,
+      "sha256": "5707A6C9BE415F7D782ABB8AE6FED2A9FD92AE00C15B81102B20955B7922D93E",
+      "sourceMatch": true,
+      "targetMatch": true,
+      "createdPreserved": true
+    }
+  ],
+  "sourceItems": 10,
+  "targetItems": 10,
+  "trace": [
+    {
+      "cases": [
+        3
+      ],
+      "mode": "copy",
+      "count": 1,
+      "notify_cost_us": 3020,
+      "us": {
+        "init": 0,
+        "ready": 579,
+        "invoke": 1324,
+        "spawn": 1422,
+        "received": 9076,
+        "queue": 9290,
+        "work": 9578,
+        "first": 11441,
+        "last": 11441,
+        "notified": 14463,
+        "done": 14473
+      }
+    },
+    {
+      "cases": [
+        4
+      ],
+      "mode": "copy",
+      "count": 4,
+      "notify_cost_us": 5797,
+      "us": {
+        "init": 0,
+        "ready": 555,
+        "invoke": 1276,
+        "spawn": 1363,
+        "received": 8961,
+        "queue": 9171,
+        "work": 9771,
+        "first": 11381,
+        "last": 18230,
+        "notified": 19132,
+        "done": 19142
+      }
+    }
+  ],
+  "build": [
+    {
+      "file": "blink_copy_shell.dll",
+      "sha256": "F59F3C61F9D38F050844E3960076B32AF47D5215099083CB4D643F615ECB217E"
+    },
+    {
+      "file": "blink-copy.exe",
+      "sha256": "725CBA6EF51020F60882E3AD106F4C45B8AB89D9539ED42E76EDE0EC568C7C6F"
+    }
+  ],
+  "registeredAfter": [
+    {
+      "kind": "CLSID-76",
+      "registered": false
+    },
+    {
+      "kind": "CLSID-77",
+      "registered": false
+    },
+    {
+      "kind": "CLSID-78",
+      "registered": false
+    },
+    {
+      "kind": "Drive",
+      "registered": false
+    },
+    {
+      "kind": "Directory",
+      "registered": false
+    }
+  ]
+}

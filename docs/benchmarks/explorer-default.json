@@ -1,0 +1,123 @@
+{
+  "date": "2026-12-19",
+  "os": "Windows 10 Enterprise x64 19045.6456",
+  "explorer": "10.0.19041.4522",
+  "trial": "manual-01",
+  "testBuild": {
+    "exeSHA256": "739514B05B31B35475B24B66B892548CCDEA1DDB8B40357A7F5B88901E1FA6B6",
+    "dllSHA256": "156BCB1003F7A14EB177CAE22A43466176B870B796D2C93CB2E6232363AE6E42"
+  },
+  "filesystems": {
+    "D": "NTFS",
+    "E": "NTFS"
+  },
+  "source": "D:\\test\\Blink-01",
+  "initialCreationTimeUtc": "2020-01-02T03:04:05Z",
+  "cases": [
+    {
+      "name": "01-copy.bin",
+      "action": "Ctrl+C, Ctrl+V",
+      "destination": "E:\\test\\Blink-01",
+      "enabled": true,
+      "blinkEvents": [
+        "case=1 received=shell-copy"
+      ],
+      "bytes": 2097153,
+      "initialSHA256": "5A12F9FBC394B0443407AB86C5CCAA83961085FF4A94A83FDCE74984F43853D9",
+      "destinationSHA256": "5A12F9FBC394B0443407AB86C5CCAA83961085FF4A94A83FDCE74984F43853D9",
+      "sourcePresent": true,
+      "sourceHashMatches": true,
+      "creationTimePreserved": true,
+      "passed": true
+    },
+    {
+      "name": "02-cut.bin",
+      "action": "Ctrl+X, Ctrl+V",
+      "destination": "E:\\test\\Blink-01",
+      "enabled": true,
+      "blinkEvents": [
+        "case=2 received=shell-move"
+      ],
+      "bytes": 2097154,
+      "initialSHA256": "5314D84360C05C18938FBFCCC50CD4EFD78168AAFD8C08FE50E9BC9CA86CDD1D",
+      "destinationSHA256": "5314D84360C05C18938FBFCCC50CD4EFD78168AAFD8C08FE50E9BC9CA86CDD1D",
+      "sourcePresent": false,
+      "sourceHashMatches": null,
+      "creationTimePreserved": true,
+      "passed": true
+    },
+    {
+      "name": "03-drag-copy.bin",
+      "action": "left drag",
+      "destination": "E:\\test\\Blink-01",
+      "enabled": true,
+      "blinkEvents": [
+        "case=3 received=shell-copy"
+      ],
+      "bytes": 2097155,
+      "initialSHA256": "B45A0254634189F4380A0AEF48DBF2F2B3F7636B7942E4DE242EE65AC7EF89F2",
+      "destinationSHA256": "B45A0254634189F4380A0AEF48DBF2F2B3F7636B7942E4DE242EE65AC7EF89F2",
+      "sourcePresent": true,
+      "sourceHashMatches": true,
+      "creationTimePreserved": true,
+      "passed": true
+    },
+    {
+      "name": "04-drag-move.bin",
+      "action": "left drag",
+      "destination": "D:\\test\\Blink-01\\Local",
+      "enabled": true,
+      "blinkEvents": [
+        "case=4 received=shell-move"
+      ],
+      "bytes": 2097156,
+      "initialSHA256": "CC3137F5CA85A0952CDD79F39B42BB44E20C53E3133F36EAA1A9D9EF217013FC",
+      "destinationSHA256": "CC3137F5CA85A0952CDD79F39B42BB44E20C53E3133F36EAA1A9D9EF217013FC",
+      "sourcePresent": false,
+      "sourceHashMatches": null,
+      "creationTimePreserved": true,
+      "passed": true
+    },
+    {
+      "name": "05-windows.bin",
+      "action": "Ctrl+C, Ctrl+V",
+      "destination": "E:\\test\\Blink-01",
+      "enabled": false,
+      "blinkEvents": [],
+      "bytes": 2097157,
+      "initialSHA256": "6D378610FDD16F0EEEE25E2C2922E08761A60DD6BE954257B9FE1C33AD4FE662",
+      "destinationSHA256": "6D378610FDD16F0EEEE25E2C2922E08761A60DD6BE954257B9FE1C33AD4FE662",
+      "sourcePresent": true,
+      "sourceHashMatches": true,
+      "creationTimePreserved": false,
+      "passed": true
+    }
+  ],
+  "extraFiles": 0,
+  "registeredAfter": [
+    {
+      "kind": "CLSID-73",
+      "registered": false
+    },
+    {
+      "kind": "CLSID-75",
+      "registered": false
+    },
+    {
+      "kind": "CLSID-76",
+      "registered": false
+    },
+    {
+      "kind": "CLSID-77",
+      "registered": false
+    },
+    {
+      "kind": "Drive",
+      "registered": false
+    },
+    {
+      "kind": "Directory",
+      "registered": false
+    }
+  ]
+}

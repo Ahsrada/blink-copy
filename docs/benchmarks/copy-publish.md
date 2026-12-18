@@ -63,7 +63,7 @@
 .\target\release\examples\compare.exe small
 ```
 
-[실행 조건](../../README.md#saetta와-blink-copy-비교)에 따라 Saetta의 경로 포함 작업 이력이 필요하다. 소규모 진단은 각각 별도 명령이며 주 비교만 할 때는 마지막 명령을 사용한다.
+[실행 조건](../benchmarking.md)에 따라 Saetta의 경로 포함 작업 이력이 필요하다. 소규모 진단은 각각 별도 명령이며 주 비교만 할 때는 마지막 명령을 사용한다.
 
 ## 빌드와 해석 범위
 

@@ -1,4 +1,5 @@
 use std::{
+    cell::OnceCell,
     collections::HashSet,
     fs::{self, File, Metadata, OpenOptions},
     hash::{BuildHasher, RandomState},
@@ -296,77 +297,147 @@ fn copy_configured(
     allow_prefetch: bool,
 ) -> io::Result<()> {
     state.check()?;
-    let dest = checked_root(destination)?;
-    let destination_guard = pin_destination(&dest)?;
-    let local_ntfs = storage::local_ntfs(&dest, &destination_guard);
-    let dest_id = win32::file_id(&dest)?;
-    let mut roots = plan(sources, &dest, state)?.into_iter();
-    let parallel = policy(&dest);
-    let limits = if !parallel {
-        pipeline::Limits::SERIAL
-    } else if local_ntfs && storage::usb_removable(&dest) {
-        pipeline::Limits::USB
-    } else {
-        pipeline::Limits::PARALLEL
-    };
-    // Never double the source reads on a remote share. The traversal rejects
-    // reparse points, so descendants stay on their selected root's volume.
-    let read_ahead = allow_prefetch
-        && local_ntfs
-        && roots
-            .as_slice()
-            .iter()
-            .all(|root| storage::local_drive(&root.source));
-    // Depth-first enumeration keeps one iterator per level, not a list of every file.
-    let mut stack: Vec<(fs::ReadDir, PathBuf, File, File)> = Vec::new();
-    // The stack outlives the scope, even if enumeration fails midway.
-    thread::scope(|scope| {
-        let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, limits, read_ahead);
-        let result = (|| loop {
-            state.check()?;
-            let item = if let Some((entries, dest, ..)) = stack.last_mut() {
-                let Some(entry) = entries.next() else {
-                    pipeline.flush()?;
-                    stack.pop();
-                    continue;
-                };
-                let entry = entry?;
-                let source = entry.path();
-                let metadata = entry.metadata().map_err(|e| at(&source, e))?;
-                supported(&source, &metadata)?;
-                Item::new(source, dest.join(entry.file_name()), &metadata)
-            } else if let Some(root) = roots.next() {
-                root
-            } else {
-                return pipeline.flush();
-            };
+    let dest = Destination::open(destination)?;
+    let roots = plan(sources, &dest.path, state)?;
+    let read_ahead = allow_prefetch && roots.iter().all(|root| storage::local_drive(&root.source));
+    dest.walk(roots, Vec::new(), state, policy, read_ahead)
+}
 
-            if (parallel || local_ntfs) && item.small {
-                pipeline.push(item)?;
-                continue;
-            }
-            pipeline.flush()?;
-            let (source_guard, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
-                state.remember_failure(&item.source, &item.target, None, None, e);
-            })?;
-            if metadata.is_dir() {
-                if win32::file_id(&item.source)? == dest_id {
-                    return Err(at(
-                        &item.source,
-                        Error::new(
-                            ErrorKind::InvalidInput,
-                            "대상 폴더로 되돌아가는 경로입니다.",
-                        ),
-                    ));
-                }
-                let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
-                fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
-                let target_guard = pin_destination(&item.target)?;
-                stack.push((entries, item.target, source_guard, target_guard));
+// One destination per job. Only directory traversal or a batch of planned
+// items needs the device's worker policy. A pin lives through all publications.
+pub(crate) struct Destination {
+    pub(crate) path: PathBuf,
+    pub(crate) id: win32::FileId,
+    guard: File,
+    ntfs: OnceCell<bool>,
+    workers: OnceCell<(bool, pipeline::Limits)>,
+}
+
+pub(crate) type Directory = (fs::ReadDir, PathBuf, File, File);
+
+impl Destination {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        let path = checked_root(path)?;
+        let guard = pin_destination(&path)?;
+        Ok(Self {
+            id: win32::handle_id(&guard)?,
+            path,
+            guard,
+            ntfs: OnceCell::new(),
+            workers: OnceCell::new(),
+        })
+    }
+
+    fn local_ntfs(&self) -> bool {
+        *self
+            .ntfs
+            .get_or_init(|| storage::local_ntfs(&self.path, &self.guard))
+    }
+
+    // The conflict resolver has already planned this item and locked the
+    // exact source. Do not recursively start a second copy job for each root.
+    pub(crate) fn copy_pinned(
+        &self,
+        source: &Path,
+        target: &Path,
+        pinned: (File, Metadata),
+        state: &Progress,
+    ) -> io::Result<()> {
+        let (_guard, info) = pinned;
+        state.check()?;
+        let item = Item::new(source.to_owned(), target.to_owned(), &info);
+        copy_file(
+            &item,
+            info.len(),
+            state,
+            item.small && self.local_ntfs(),
+            None,
+        )
+    }
+
+    pub(crate) fn copy_contents(&self, directory: Directory, state: &Progress) -> io::Result<()> {
+        self.walk(
+            Vec::new(),
+            vec![directory],
+            state,
+            storage::parallel_small_files,
+            false,
+        )
+    }
+
+    fn walk(
+        &self,
+        roots: Vec<Item>,
+        mut stack: Vec<Directory>,
+        state: &Progress,
+        policy: impl FnOnce(&Path) -> bool,
+        allow_prefetch: bool,
+    ) -> io::Result<()> {
+        let mut roots = roots.into_iter();
+        let local_ntfs = self.local_ntfs();
+        let (parallel, limits) = *self.workers.get_or_init(|| {
+            let parallel = policy(&self.path);
+            let limits = if !parallel {
+                pipeline::Limits::SERIAL
+            } else if local_ntfs && storage::usb_removable(&self.path) {
+                pipeline::Limits::USB
             } else {
-                copy_file(&item, metadata.len(), state, local_ntfs, None)?;
-            }
-        })();
-        pipeline.finish(result)
-    })
+                pipeline::Limits::PARALLEL
+            };
+            (parallel, limits)
+        });
+        let read_ahead = allow_prefetch && local_ntfs;
+        // The stack outlives the scope, even if enumeration fails midway.
+        thread::scope(|scope| {
+            let mut pipeline =
+                pipeline::Pipeline::new(scope, state, local_ntfs, limits, read_ahead);
+            let result = (|| loop {
+                state.check()?;
+                let item = if let Some((entries, dest, ..)) = stack.last_mut() {
+                    let Some(entry) = entries.next() else {
+                        pipeline.flush()?;
+                        stack.pop();
+                        continue;
+                    };
+                    let entry = entry?;
+                    let source = entry.path();
+                    let metadata = entry.metadata().map_err(|e| at(&source, e))?;
+                    supported(&source, &metadata)?;
+                    Item::new(source, dest.join(entry.file_name()), &metadata)
+                } else if let Some(root) = roots.next() {
+                    root
+                } else {
+                    return pipeline.flush();
+                };
+
+                if (parallel || local_ntfs) && item.small {
+                    pipeline.push(item)?;
+                    continue;
+                }
+                pipeline.flush()?;
+                let (source_guard, metadata) =
+                    pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+                        state.remember_failure(&item.source, &item.target, None, None, e);
+                    })?;
+                if metadata.is_dir() {
+                    if win32::handle_id(&source_guard)? == self.id {
+                        return Err(at(
+                            &item.source,
+                            Error::new(
+                                ErrorKind::InvalidInput,
+                                "대상 폴더로 되돌아가는 경로입니다.",
+                            ),
+                        ));
+                    }
+                    let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
+                    fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
+                    let target_guard = pin_destination(&item.target)?;
+                    stack.push((entries, item.target, source_guard, target_guard));
+                } else {
+                    copy_file(&item, metadata.len(), state, local_ntfs, None)?;
+                }
+            })();
+            pipeline.finish(result)
+        })
+    }
 }

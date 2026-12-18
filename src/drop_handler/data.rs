@@ -1,0 +1,524 @@
+//! Only read the shell operation's own data object. The clipboard can describe
+//! an unrelated job and must never be used to infer drop inputs.
+use std::{
+    ffi::{OsString, c_void},
+    mem::offset_of,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+    slice,
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::{DV_E_CLIPFORMAT, DV_E_FORMATETC, HGLOBAL, S_FALSE, S_OK},
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+            FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileAttributesW,
+            INVALID_FILE_ATTRIBUTES,
+        },
+        System::{
+            Com::{DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL},
+            DataExchange::RegisterClipboardFormatW,
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, ReleaseStgMedium},
+            WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE},
+        },
+        UI::Shell::{
+            CFSTR_FILENAMEMAPA, CFSTR_FILENAMEMAPW, CFSTR_PREFERREDDROPEFFECT, CFSTR_SHELLIDLIST,
+            CFSTR_UNTRUSTEDDRAGDROP, Common::ITEMIDLIST, DROPFILES, GPFIDL_DEFAULT,
+            SHGetPathFromIDListEx,
+        },
+    },
+    core::{HRESULT, IUnknown_Vtbl, PCWSTR},
+};
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FILES: usize = 10_000;
+const MAX_PATH_UNITS: usize = 32_767;
+type Ptr = *mut c_void;
+
+// IDataObject (ObjIdl.h), through QueryGetData.
+#[repr(C)]
+struct Table {
+    unknown: IUnknown_Vtbl,
+    get: unsafe extern "system" fn(Ptr, *mut FORMATETC, *mut STGMEDIUM) -> HRESULT,
+    get_here: Ptr,
+    query: unsafe extern "system" fn(Ptr, *mut FORMATETC) -> HRESULT,
+}
+
+struct Medium(STGMEDIUM);
+impl Drop for Medium {
+    fn drop(&mut self) {
+        // SAFETY: only a successful GetData creates Medium. Honor pUnkForRelease.
+        unsafe { ReleaseStgMedium(&mut self.0) }
+    }
+}
+struct Locked(HGLOBAL);
+impl Drop for Locked {
+    fn drop(&mut self) {
+        unsafe { GlobalUnlock(self.0) };
+    }
+}
+
+fn format(id: u16) -> FORMATETC {
+    FORMATETC {
+        cfFormat: id,
+        dwAspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL as u32,
+        ..Default::default()
+    }
+}
+
+// The OLE clipboard wrapper returns DV_E_CLIPFORMAT where the folder drag
+// object returns DV_E_FORMATETC for an absent optional format. A transport
+// failure must not be mistaken for an absent safety marker.
+fn availability(hr: HRESULT, id: u16) -> Option<Option<u16>> {
+    match hr {
+        S_OK => Some(Some(id)),
+        DV_E_CLIPFORMAT | DV_E_FORMATETC | S_FALSE => Some(None),
+        _ => None,
+    }
+}
+
+struct Data(Ptr);
+impl Data {
+    fn table(&self) -> &Table {
+        // SAFETY: constructed only during Initialize from a live IDataObject.
+        unsafe { &**self.0.cast::<*const Table>() }
+    }
+
+    fn offered(&self, name: PCWSTR) -> Option<Option<u16>> {
+        // Only obtain format IDs for constant shell names. Never open the clipboard.
+        let id = u16::try_from(unsafe { RegisterClipboardFormatW(name) }).ok()?;
+        if id == 0 {
+            return None;
+        }
+        availability(unsafe { (self.table().query)(self.0, &mut format(id)) }, id)
+    }
+
+    fn read(&self, id: u16, limit: usize) -> Option<Vec<u8>> {
+        let mut out = STGMEDIUM::default();
+        if unsafe { (self.table().get)(self.0, &mut format(id), &mut out) } != S_OK {
+            return None;
+        }
+        let medium = Medium(out);
+        if medium.0.tymed != TYMED_HGLOBAL as u32 {
+            return None;
+        }
+        let handle = unsafe { medium.0.u.hGlobal };
+        if handle.is_null() {
+            return None;
+        }
+        let len = unsafe { GlobalSize(handle) };
+        if len == 0 || len > limit {
+            return None;
+        }
+        let ptr = unsafe { GlobalLock(handle) };
+        if ptr.is_null() {
+            return None;
+        }
+        let _lock = Locked(handle);
+        // SAFETY: GlobalSize bounds the locked block. Drop the lock before
+        // releasing the medium, including on an early exit.
+        Some(unsafe { slice::from_raw_parts(ptr.cast::<u8>(), len) }.to_vec())
+    }
+}
+
+fn dword(data: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*data.get(offset..)?.first_chunk()?))
+}
+
+// A Shell IDList Array (CIDA) contains one absolute parent followed by
+// relative children. Validate offsets, item sizes and the terminators before
+// passing a combined, owned PIDL to the shell.
+fn pidl(data: &[u8], offset: usize, header: usize) -> Option<&[u8]> {
+    if offset < header {
+        return None;
+    }
+    let rest = data.get(offset..)?;
+    let mut pos = 0;
+    loop {
+        let size = u16::from_le_bytes(*rest.get(pos..)?.first_chunk()?) as usize;
+        match size {
+            0 => return rest.get(..pos + 2),
+            1 | 2 => return None,
+            _ => pos += size,
+        }
+        if pos > u16::MAX as usize {
+            return None;
+        }
+    }
+}
+
+fn matching_selection(data: &[u8], sources: &[PathBuf], start: Instant) -> Option<()> {
+    if dword(data, 0)? as usize != sources.len() {
+        return None;
+    }
+    let header = (sources.len() + 2) * 4;
+    let parent = pidl(data, dword(data, 4)? as usize, header)?;
+    let mut absolute = parent[..parent.len() - 2].to_vec();
+    let mut buffer = vec![0u16; MAX_PATH_UNITS + 1];
+    for (i, src) in sources.iter().enumerate() {
+        if start.elapsed() > Duration::from_millis(200) {
+            return None;
+        }
+        let child = pidl(data, dword(data, 8 + i * 4)? as usize, header)?;
+        absolute.truncate(parent.len() - 2);
+        if child.len() == 2 || absolute.len() + child.len() > u16::MAX as usize {
+            return None;
+        }
+        absolute.extend_from_slice(child);
+        // SAFETY: both lists are bounded above, the combined list has a final
+        // zero USHORT, and buffer is writable for its full declared capacity.
+        if unsafe {
+            SHGetPathFromIDListEx(
+                absolute.as_ptr().cast(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                GPFIDL_DEFAULT,
+            )
+        } == 0
+        {
+            return None;
+        }
+        let end = buffer.iter().position(|ch| *ch == 0)?;
+        if !src
+            .as_os_str()
+            .encode_wide()
+            .eq(buffer[..end].iter().copied())
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Effects(u32);
+
+impl Effects {
+    fn from_preference(effect: u32, shell_items: bool) -> Option<Self> {
+        const BOTH: u32 = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        const COPY_LINK: u32 = DROPEFFECT_COPY | DROPEFFECT_LINK;
+        const ALL: u32 = BOTH | DROPEFFECT_LINK;
+        let requested = match effect {
+            0 | BOTH | ALL => BOTH,
+            DROPEFFECT_COPY | COPY_LINK => DROPEFFECT_COPY,
+            DROPEFFECT_MOVE => DROPEFFECT_MOVE,
+            _ => return None,
+        };
+        // Bare HDROP providers can have their own source-disposition logic.
+        // Never turn a rejected Move into Copy, or signal deletion via SetData.
+        let allowed = if shell_items {
+            requested
+        } else {
+            requested & DROPEFFECT_COPY
+        };
+        (allowed != 0).then_some(Self(allowed))
+    }
+
+    pub(super) fn accepts(self, moving: bool) -> bool {
+        let chosen = if moving {
+            DROPEFFECT_MOVE
+        } else {
+            DROPEFFECT_COPY
+        };
+        self.0 & chosen != 0
+    }
+}
+
+fn paths(data: &[u8]) -> Option<Vec<PathBuf>> {
+    let offset = dword(data, offset_of!(DROPFILES, pFiles))? as usize;
+    if data.len() > MAX_BYTES
+        || offset < size_of::<DROPFILES>()
+        || !offset.is_multiple_of(2)
+        || dword(data, offset_of!(DROPFILES, fWide))? == 0
+    {
+        return None;
+    }
+    let mut files = Vec::new();
+    let mut path = Vec::new();
+    for pair in data.get(offset..)?.as_chunks::<2>().0 {
+        match u16::from_le_bytes(*pair) {
+            // Double NUL ends the list. GlobalSize can include padding.
+            0 if path.is_empty() => return (!files.is_empty()).then_some(files),
+            0 => {
+                if files.len() == MAX_FILES {
+                    return None;
+                }
+                files.push(PathBuf::from(OsString::from_wide(&path)));
+                path.clear();
+            }
+            _ if path.len() == MAX_PATH_UNITS => return None,
+            unit => path.push(unit),
+        }
+    }
+    None
+}
+
+fn drive(path: &Path) -> Option<u8> {
+    let [letter, b':', b'\\', rest @ ..] = path.as_os_str().as_encoded_bytes() else {
+        return None;
+    };
+    if !letter.is_ascii_alphabetic()
+        || (!rest.is_empty()
+            && rest.split(|c| *c == b'\\').any(|part| {
+                part.is_empty()
+                    || matches!(part.last(), Some(b' ' | b'.'))
+                    || part.iter().any(|c| {
+                        matches!(
+                            c,
+                            0..=31 | b':' | b'/' | b'?' | b'*' | b'"' | b'<' | b'>' | b'|'
+                        )
+                    })
+            }))
+    {
+        return None;
+    }
+    Some(letter.to_ascii_uppercase())
+}
+
+fn ordinary(path: &Path, drives: &mut u32) -> Option<bool> {
+    let letter = drive(path)?;
+    let bit = 1 << (letter - b'A');
+    if *drives & bit == 0 {
+        let root = [letter as u16, 58, 92, 0];
+        if !matches!(
+            unsafe { GetDriveTypeW(root.as_ptr()) },
+            DRIVE_FIXED | DRIVE_REMOVABLE
+        ) {
+            return None;
+        }
+        *drives |= bit;
+    }
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let attr = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attr == INVALID_FILE_ATTRIBUTES
+        || attr
+            & (FILE_ATTRIBUTE_DEVICE
+                | FILE_ATTRIBUTE_REPARSE_POINT
+                | FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+            != 0
+    {
+        return None;
+    }
+    Some(attr & FILE_ATTRIBUTE_DIRECTORY != 0)
+}
+
+/// # Safety
+/// The PIDL and IDataObject must be borrowed from this IShellExtInit::Initialize
+/// call, on its apartment thread. No borrowed data escapes.
+pub(super) unsafe fn extract(
+    folder: *const ITEMIDLIST,
+    data: Ptr,
+) -> Option<(Vec<PathBuf>, PathBuf, Effects)> {
+    if folder.is_null() || data.is_null() {
+        return None;
+    }
+    let mut buffer = vec![0u16; MAX_PATH_UNITS + 1];
+    if unsafe {
+        SHGetPathFromIDListEx(
+            folder,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            GPFIDL_DEFAULT,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let len = buffer.iter().position(|u| *u == 0)?;
+    let dest = PathBuf::from(OsString::from_wide(&buffer[..len]));
+    let mut drives = 0;
+    if !ordinary(&dest, &mut drives)? {
+        return None;
+    }
+    let object = Data(data);
+    for name in [
+        CFSTR_UNTRUSTEDDRAGDROP,
+        CFSTR_FILENAMEMAPW,
+        CFSTR_FILENAMEMAPA,
+    ] {
+        if object.offered(name)?.is_some() {
+            return None;
+        }
+    }
+    // The shell's active default command, never this preference by itself,
+    // chooses between copying and moving an ordinary local selection.
+    let effect = match object.offered(CFSTR_PREFERREDDROPEFFECT)? {
+        Some(id) => dword(&object.read(id, 4096)?, 0)?,
+        None => 0,
+    };
+    let shell_items = object.offered(CFSTR_SHELLIDLIST)?;
+    let effects = Effects::from_preference(effect, shell_items.is_some())?;
+    let sources = paths(&object.read(CF_HDROP, MAX_BYTES)?)?;
+    let start = Instant::now();
+    for src in &sources {
+        if start.elapsed() > Duration::from_millis(200)
+            || src
+                .parent()?
+                .as_os_str()
+                .eq_ignore_ascii_case(dest.as_os_str())
+            || (ordinary(src, &mut drives)? && dest.starts_with(src))
+        {
+            return None;
+        }
+    }
+    if effects.accepts(true) {
+        matching_selection(&object.read(shell_items?, MAX_BYTES)?, &sources, start)?;
+    }
+    Some((sources, dest, effects))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_pidls_cannot_authorize_moves() {
+        let truncated = [0, 0, 3, 0, 1, 0];
+        assert!(pidl(&truncated, 0, 2).is_none());
+        assert!(pidl(&truncated, 2, 2).is_none());
+        assert!(pidl(&truncated, 4, 2).is_none());
+        assert!(pidl(&truncated, 128, 2).is_none());
+        assert!(pidl(&[3, 0, 1, 0, 0], 0, 0).is_some());
+    }
+
+    #[test]
+    fn missing_formats_in_clipboard_and_drag_objects_are_distinct_from_failure() {
+        assert_eq!(availability(DV_E_CLIPFORMAT, 10), Some(None));
+        assert_eq!(availability(DV_E_FORMATETC, 10), Some(None));
+        assert_eq!(availability(S_OK, 10), Some(Some(10)));
+        assert_eq!(
+            availability(windows_sys::Win32::Foundation::E_FAIL, 10),
+            None
+        );
+    }
+
+    #[test]
+    fn real_shell_selection_without_clipboard_or_copy() {
+        use std::ptr::null_mut;
+        use windows_sys::{
+            Win32::{
+                System::{
+                    Com::CoTaskMemFree,
+                    Ole::{OleInitialize, OleUninitialize},
+                },
+                UI::Shell::{
+                    BHID_DataObject, IUnknown_AtomicRelease, SHCreateItemFromParsingName,
+                    SHParseDisplayName,
+                },
+            },
+            core::GUID,
+        };
+        const ITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
+        const DATA: GUID = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
+        #[repr(C)]
+        struct Item {
+            unknown: IUnknown_Vtbl,
+            bind:
+                unsafe extern "system" fn(Ptr, Ptr, *const GUID, *const GUID, *mut Ptr) -> HRESULT,
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = root.join("Cargo.toml");
+        let dest = root.join("src");
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let (mut pidl, mut item, mut data) = (null_mut(), null_mut(), null_mut());
+        // SAFETY: all returned objects live on this test's STA until extraction
+        // finishes. No drop, paste or registration is requested.
+        let selection = unsafe {
+            assert!(OleInitialize(null_mut()) >= 0);
+            assert_eq!(
+                SHParseDisplayName(wide(&dest).as_ptr(), null_mut(), &mut pidl, 0, null_mut()),
+                S_OK
+            );
+            assert_eq!(
+                SHCreateItemFromParsingName(wide(&source).as_ptr(), null_mut(), &ITEM, &mut item),
+                S_OK
+            );
+            let table = &**item.cast::<*const Item>();
+            assert_eq!(
+                (table.bind)(item, null_mut(), &BHID_DataObject, &DATA, &mut data),
+                S_OK
+            );
+            let result = extract(pidl, data);
+            let object = Data(data);
+            let id = object.offered(CFSTR_SHELLIDLIST).unwrap().unwrap();
+            let cida = object.read(id, MAX_BYTES).unwrap();
+            assert!(
+                matching_selection(&cida, &[root.join("Cargo.lock")], Instant::now()).is_none()
+            );
+            IUnknown_AtomicRelease(&mut data);
+            IUnknown_AtomicRelease(&mut item);
+            CoTaskMemFree(pidl.cast());
+            OleUninitialize();
+            result
+        };
+        let (files, folder, effects) = selection.unwrap();
+        assert_eq!(files, [source]);
+        assert_eq!(folder, dest);
+        assert!(effects.accepts(false));
+        assert!(effects.accepts(true));
+    }
+
+    fn block(names: &str) -> Vec<u8> {
+        let mut data = vec![0; size_of::<DROPFILES>()];
+        data[..4].copy_from_slice(&(size_of::<DROPFILES>() as u32).to_le_bytes());
+        data[offset_of!(DROPFILES, fWide)] = 1;
+        data.extend(names.encode_utf16().flat_map(u16::to_le_bytes));
+        data
+    }
+
+    #[test]
+    fn preferences_never_reverse_a_cut_or_claim_links() {
+        for effect in 0u32..=9 {
+            for shell_items in [false, true] {
+                let available = Effects::from_preference(effect, shell_items);
+                let copy = matches!(effect, 0 | 1 | 3 | 5 | 7);
+                let moving = shell_items && matches!(effect, 0 | 2 | 3 | 7);
+                assert_eq!(available.is_some(), copy || moving);
+                assert_eq!(available.is_some_and(|e| e.accepts(false)), copy);
+                assert_eq!(available.is_some_and(|e| e.accepts(true)), moving);
+            }
+        }
+        assert_eq!(dword(&[1, 0], 0), None);
+    }
+
+    #[test]
+    fn requires_a_bounded_unicode_list() {
+        let mut data = block("D:\\한글\0E:\\two\0\0");
+        assert_eq!(
+            paths(&data).unwrap(),
+            [PathBuf::from(r"D:\한글"), PathBuf::from(r"E:\two")]
+        );
+        assert!(paths(&block("D:\\one\0")).is_none());
+        assert!(paths(&block("\0\0")).is_none());
+        assert!(paths(&block(&format!("{}\0", "D:\\one\0".repeat(MAX_FILES + 1)))).is_none());
+        data[0] += 1;
+        assert!(paths(&data).is_none());
+        data[0] -= 1;
+        data[offset_of!(DROPFILES, fWide)] = 0;
+        assert!(paths(&data).is_none());
+    }
+
+    #[test]
+    fn only_unambiguous_disk_paths() {
+        for path in [
+            r"C:foo",
+            r"\\host\share",
+            r"\\?\C:\foo",
+            r"C:\..\file",
+            r"C:\file:stream",
+            r"D:\*.txt",
+            r"C:\x.",
+        ] {
+            assert!(drive(Path::new(path)).is_none());
+        }
+        assert_eq!(drive(Path::new(r"d:\한글 🦀")), Some(b'D'));
+        assert_eq!(drive(Path::new(r"F:\")), Some(b'F'));
+    }
+}

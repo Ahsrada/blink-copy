@@ -2,6 +2,8 @@
 
 2026-12-18 · Windows 10 Enterprise 22H2 x64 · `WumingDev.SaettaFastFileCopy` 1.4.9.0
 
+2026-12-19의 [탐색기 붙여넣기·드롭 후속 분석](saetta-1.4.9-shell.md)에서 상주 에이전트, 셸 메뉴, 실제 설정과 Blink Copy 적용 범위를 따로 다룬다.
+
 ## 복사 요청과 완료 판정
 
 설치된 패키지의 `AppxManifest.xml`에서 `Saetta.exe` 실행 별칭과 [탐색기 메뉴 등록](../explorer-integration.md)을 확인했다. 아래 명령은 이번 버전에서 별도 시험 폴더로 검증한 호출 방식이다. 장기적으로 호환되는 공개 명령 규약인지는 확인하지 못했다.

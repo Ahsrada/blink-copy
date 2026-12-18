@@ -2,10 +2,12 @@
 
 mod clipboard;
 mod copy;
+mod default_copy;
 mod gui;
 mod jobs;
 mod preferences;
 mod shell;
+mod shell_input;
 mod storage;
 mod transfer;
 mod verify;
@@ -33,6 +35,7 @@ const HELP: &str = "Blink Copy — 파일과 폴더 복사·이동
   blink-copy copy-here <기존 대상 폴더>
   blink-copy paste [옵션] <기존 대상 폴더>
   blink-copy shell enable | disable
+  blink-copy default-copy enable | disable | status
 
 --verify  파일 내용과 추가 스트림을 검증합니다. 다른 볼륨으로 이동할 때는 항상 검증합니다.
 --skip, --keep-both, --overwrite 중 하나로 충돌 정책을 정합니다. 기본은 중단입니다.
@@ -133,6 +136,22 @@ fn desktop(args: &[std::ffi::OsString]) -> io::Result<()> {
     if args.is_empty() {
         return gui::run(None);
     }
+    if let [verb, bytes] = args
+        && (verb == "shell-copy" || verb == "shell-move")
+    {
+        let (sources, destination) = shell_input::receive(bytes)?;
+        return gui::run(Some(Request {
+            sources,
+            destination,
+            operation: if verb == "shell-move" {
+                Operation::Move
+            } else {
+                Operation::Copy
+            },
+            policy: Policy::Ask,
+            verify: false,
+        }));
+    }
     if let [verb, source] = args
         && (verb == "pick-copy" || verb == "pick-move")
     {
@@ -174,6 +193,24 @@ fn run(args: &[std::ffi::OsString]) -> io::Result<()> {
     }
     if matches!(args,[arg] if arg=="-h" || arg=="--help") {
         return writeln!(io::stdout(), "{HELP}");
+    }
+    if let [command, action] = args
+        && command == "default-copy"
+    {
+        return match action.to_str() {
+            Some("enable") => default_copy::set_enabled(true),
+            Some("disable") => default_copy::set_enabled(false),
+            Some("status") => writeln!(
+                io::stdout(),
+                "{}",
+                if default_copy::enabled()? {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            ),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidInput, HELP)),
+        };
     }
     if let [command, action] = args
         && command == "shell"

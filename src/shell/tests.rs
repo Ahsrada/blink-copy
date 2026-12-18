@@ -2,17 +2,17 @@ use super::*;
 use std::collections::HashMap;
 
 // No system keys or temporary hives. Only commit publishes the staged map.
-type Keys = HashMap<String, Key>;
+pub(crate) type Keys = HashMap<String, Key>;
 
-struct Mock<'a> {
+pub(crate) struct Mock<'a> {
     actual: &'a mut Keys,
     staged: Keys,
-    machine: Option<&'a str>,
-    fail_at: usize,
+    pub(crate) machine: Option<&'a str>,
+    pub(crate) fail_at: usize,
 }
 
 impl<'a> Mock<'a> {
-    fn begin(actual: &'a mut Keys) -> Self {
+    pub(crate) fn begin(actual: &'a mut Keys) -> Self {
         Self {
             staged: actual.clone(),
             actual,
@@ -47,7 +47,8 @@ impl Registry for Mock<'_> {
 
     fn remove(&mut self, key: &Key) -> io::Result<()> {
         self.step()?;
-        assert!(!self.staged.contains_key(&format!(r"{}\command", key.path)));
+        let prefix = format!(r"{}\", key.path);
+        assert!(!self.staged.keys().any(|path| path.starts_with(&prefix)));
         assert_eq!(self.staged.remove(&key.path).as_ref(), Some(key));
         Ok(())
     }

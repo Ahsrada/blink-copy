@@ -93,11 +93,11 @@ pub(super) fn publish_copy(
 }
 
 pub(super) struct Removal {
-    source: PathBuf,
+    pub(super) source: PathBuf,
     source_id: FileId,
-    target: PathBuf,
+    pub(super) target: PathBuf,
     target_id: FileId,
-    dir: bool,
+    pub(super) dir: bool,
 }
 
 impl Removal {
@@ -117,7 +117,7 @@ impl Removal {
         }
     }
 
-    pub(super) fn finish(self, state: &Progress) -> io::Result<()> {
+    pub(super) fn finish(&self, state: &Progress) -> io::Result<()> {
         self.remove(state).map_err(|e| {
             issue(
                 e.kind(),

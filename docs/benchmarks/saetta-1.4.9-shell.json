@@ -1,0 +1,171 @@
+{
+  "date_local": "2026-12-19",
+  "package": "WumingDev.SaettaFastFileCopy 1.4.9.0 x64",
+  "host": "Windows 10 19045 x64",
+  "explorer_file_version": "10.0.19041.4522",
+  "sha256": {
+    "Saetta.exe": "6b662614ced6f8204bf43df9739524688a1d86db1bec2093b10987cfd2c87967",
+    "SaettaShellExtension.dll": "2d53692f711327b8fa6ac530da56c2e7d9fa083df557312ce0abcc24e38e983a",
+    "Saetta.winmd": "378204a0598951f7c9d61230c78b939b612dca29041e7afb741f0d5851a9da6b",
+    "AppxManifest.xml": "f58acd58ed2b651edf1d8eef10e60d6f06f43115713efe405d3cb196ad995e2e",
+    "resources.pri": "e1f2e540585fd045f21e30df7940e89df656de2e9b77ac9f64554234a73de900"
+  },
+  "rea": {
+    "version": "6.4.0",
+    "native_decompiler": "provider_unavailable",
+    "records": [
+      {
+        "file": "Saetta.winmd",
+        "operation": "inspect_managed_members",
+        "evidence_id": "ev_23e852b7be931a223ac6b115aeb5c26cb21b8fc84e01f09d132b6c70d0f8bf74",
+        "coverage": "partial",
+        "members": {
+          "0x060000f4": "Saetta.ISettingsViewModel.get_KeyboardPaste",
+          "0x060000f5": "Saetta.ISettingsViewModel.put_KeyboardPaste",
+          "0x060000f6": "Saetta.ISettingsViewModel.get_KeyboardDelete",
+          "0x060000f7": "Saetta.ISettingsViewModel.put_KeyboardDelete",
+          "0x060001a6": "Saetta.SettingsViewModel.get_KeyboardPaste",
+          "0x060001a7": "Saetta.SettingsViewModel.put_KeyboardPaste",
+          "0x060001a8": "Saetta.SettingsViewModel.get_KeyboardDelete",
+          "0x060001a9": "Saetta.SettingsViewModel.put_KeyboardDelete"
+        }
+      },
+      {
+        "file": "Saetta.winmd",
+        "operation": "inspect_managed_native_boundaries",
+        "evidence_id": "ev_2bcfa19d78d351d4dcf2ae51730c22bfcca6676c3b22cee3c60b4008f9b6df05",
+        "boundary_summary": {
+          "module_ref_count": 0,
+          "pinvoke_import_count": 0,
+          "native_implementation_count": 264,
+          "ready_to_run": false,
+          "mixed_mode_or_native_header": false
+        }
+      },
+      {
+        "file": "Saetta.exe",
+        "operation": "inspect_pe_resources",
+        "evidence_id": "ev_82ca8484533dfd54d4be86fbf70cd36dbcb950f988ab252712eb23521c140fa8"
+      },
+      {
+        "file": "SaettaShellExtension.dll",
+        "operation": "inspect_pe_resources",
+        "evidence_id": "ev_ca713968cb2eadc092193dfbc94c925af2362254859a0ea2a26aabce6ff031af"
+      },
+      {
+        "file": "SaettaShellExtension.dll",
+        "operation": "inspect_artifact",
+        "evidence_id": "ev_233fa599da9d9aa168c598e5dd74f5f084603493f0d6e71727d95634c75feb4a",
+        "manifest_id": "agm_0836175ff7e17345fe763acdbb866b3f30faca3444098e6dcdd0acbd3f327622"
+      }
+    ]
+  },
+  "independent_static": {
+    "decoder": "iced-x86 1.21.0",
+    "address_type": "image RVA, not file offset or runtime VA",
+    "sites": {
+      "Saetta.exe": {
+        "0x255714": "SetWindowsHookExW",
+        "0x2557eb": "SetWindowsHookExW",
+        "0x24b489": "KeyboardPaste",
+        "0x24b4aa": "KeyboardDelete",
+        "0x24ae8d": "GetAsyncKeyState",
+        "0x24af74": "GetForegroundWindow",
+        "0x24afb6": "CabinetWClass",
+        "0x24b049": "GetGUIThreadInfo",
+        "0x24b115": "SHELLDLL_DefView",
+        "0x24b17e": "Shell IDList Array",
+        "0x24b1b0": "IsClipboardFormatAvailable",
+        "0x24b340": "GetClipboardSequenceNumber",
+        "0x24b39c": "PostMessageW",
+        "0x24b439": "CallNextHookEx",
+        "0x255c8a": "SaettaKeyboardAgentWorker",
+        "0x254a66": "calls 0x2565d0",
+        "0x2566c6": "GetClipboardSequenceNumber",
+        "0x25671f": "calls 0x16880",
+        "0x16b48": "Preferred DropEffect",
+        "0x2567ac": "GetClipboardSequenceNumber",
+        "0x256868": "calls 0x24cce0",
+        "0x24cef7": "calls 0x24c910",
+        "0x24cb87": "calls 0x24a120",
+        "0x24a4ce": "CreateProcessW",
+        "0x24cc28": "ShellExecuteW",
+        "0x2560cd": "calls 0x255e90",
+        "0x255ea6": "explorerPaste",
+        "0x255ed7": "RegSetKeyValueW"
+      },
+      "SaettaShellExtension.dll": {
+        "0x182d5": "SHCreateShellItemArrayFromDataObject",
+        "0x17fcf": "InsertMenuItemW",
+        "0x226b6": "Shell IDList Array",
+        "0x22a56": "calls 0x2d0f0",
+        "0x22ae1": "FileNameMapW",
+        "0x22dec": "GetMenuDefaultItem",
+        "0x22e73": "InsertMenuItemW",
+        "0x22f00": "InsertMenuItemW",
+        "0x22f43": "calls 0x231a0",
+        "0x231e2": "calls 0x2d0f0",
+        "0x2d163": "explorerPaste",
+        "0x2d171": "RegGetValueW",
+        "0x23000": "SetMenuDefaultItem",
+        "0x249c0": "SaettaCopyHere",
+        "0x249e4": "SaettaMoveHere",
+        "0x1b179": "CreateProcessW"
+      }
+    },
+    "hook_type_by_direct_call_rva": {
+      "0xa701e": 5,
+      "0x255714": 13,
+      "0x2557eb": 13,
+      "0x26c9ba": 5
+    },
+    "scope": "Direct imports and selected instruction paths only. Not a trace or a search for all dynamically resolved functions."
+  },
+  "observation": {
+    "package_status": "Ok",
+    "signature_kind": "Store",
+    "settings": {
+      "KeyboardPaste": true,
+      "KeyboardDelete": false,
+      "StartWithWindows": "absent"
+    },
+    "startup_task": {
+      "name": "SaettaKeyboardAgent",
+      "manifest_default": false,
+      "observed_state": 2
+    },
+    "saetta_process_switch": "--agent",
+    "worker_window_same_pid": true,
+    "shell_extension_loaded_by": "dllhost.exe",
+    "drop_com_probe": {
+      "IUnknown": "S_OK",
+      "IShellExtInit": "E_NOINTERFACE",
+      "IContextMenu": "E_NOINTERFACE",
+      "in_process_test": "direct load denied, no menu invocation"
+    },
+    "menu_com_probe": {
+      "IExplorerCommand": "S_OK"
+    },
+    "shell_copy_probe": {
+      "object": "local folder IDropTarget via IShellFolder.GetUIObjectOf",
+      "input": "single local file",
+      "bytes": 4096,
+      "same_volume": true,
+      "allowed_effect": "COPY",
+      "key_state": "Ctrl",
+      "drop_result": "S_OK",
+      "drop_effect": 1,
+      "source_and_target_byte_equal": true,
+      "new_saetta_history_matching_test_name_after_1_2s": false,
+      "cleaned": true,
+      "physical_explorer_gesture": false
+    },
+    "unverified": [
+      "physical Ctrl+V",
+      "Explorer menu and toolbar Paste",
+      "physical left and right drags",
+      "Windows 11",
+      "two providers active together"
+    ]
+  }
+}

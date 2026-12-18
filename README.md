@@ -1,92 +1,85 @@
 # Blink Copy
 
-Windows 10·11 x64용 파일 복사·이동 프로그램입니다. 기능과 안전 규칙은 [초기 설계 사양](docs/rust-win32-file-copy.md)에 정리했습니다.
+**Windows 탐색기에서 평소처럼 복사하고, 필요할 때 파일 내용까지 확인하세요.**
 
-**[사용 설명서](docs/guide.md)** · [진행 상황](docs/roadmap.md) · [복사·이동과 검증](docs/transfer.md) · [탐색기 연동](docs/explorer-integration.md) · [안전성 시험](docs/safety.md) · [제3자 고지](docs/third-party.md)
+Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-## 시작하기
+**[Windows x64 다운로드 · 0.1.0](https://github.com/Ahsrada/blink-copy/releases/download/0.1.0/blink-copy-0.1.0-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.0)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.0/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
-배포 ZIP을 풀고 `blink-copy.exe`를 실행합니다. 파일이나 폴더를 창에 끌어 놓고 기존 대상 폴더를 지정한 뒤 복사 또는 이동을 시작합니다. 실행만으로 탐색기 메뉴나 기본 동작이 바뀌지 않습니다. 설정에서 현재 사용자 메뉴를 추가한 경우 실행 파일을 옮기거나 삭제하기 전에 같은 위치에서 메뉴를 제거하세요.
+![Blink Copy 진행 창에서 전송 속도 그래프, 진행률, 복사한 용량과 남은 시간을 확인하는 모습](docs/images/progress.png)
 
-작업 목록에서 일시정지·재개·취소, 중복 처리, 실패 항목 재시도와 TSV 이력 내보내기를 지원합니다. 짧은 작업의 조용한 종료는 탐색기 명령이나 `gui copy`처럼 작업을 지정해 시작한 경우에 적용됩니다.
+## 처음 사용하기
+
+1. 다운로드한 ZIP을 계속 사용할 로컬 폴더에 풉니다. `blink-copy.exe`와 `blink_copy_shell.dll`을 같은 폴더에 두세요.
+2. `blink-copy.exe`를 열고 원본 파일이나 폴더를 창에 끌어 놓습니다.
+3. 대상 폴더를 선택하고 **복사** 또는 **이동**을 시작합니다. 예를 들어 `D:\사진\여행`을 `E:\백업`으로 복사하면 `E:\백업\여행`이 만들어집니다.
+
+<details>
+<summary>새 작업 창 보기</summary>
+
+![파일·폴더 추가, 붙여넣기, 대상 폴더 선택과 복사 시작 버튼이 있는 새 작업 창](docs/images/new-job.png)
+
+</details>
+
+## 탐색기에서 사용하기
+
+**설정 → 기본 복사를 Blink Copy로 변경**을 켜세요. 처음에는 꺼져 있으며 현재 사용자에게 즉시 적용됩니다. 다른 복사 프로그램의 자동 연동은 먼저 꺼 두세요.
+
+| 탐색기 조작 | Blink Copy 동작 |
+| --- | --- |
+| Ctrl+C → Ctrl+V | 복사 |
+| Ctrl+X → Ctrl+V | 이동 |
+| 다른 드라이브로 왼쪽 드래그 | 기본적으로 복사 |
+| 같은 드라이브의 다른 폴더로 왼쪽 드래그 | 기본적으로 이동 |
+
+짧은 작업은 진행 창 없이 끝납니다. 드래그할 때는 탐색기가 선택한 복사·이동 동작을 따릅니다. 연동할 수 없는 대상이나 동작은 탐색기에 맡깁니다.
+
+> [!WARNING]
+> **Blink Copy 작업은 탐색기의 Ctrl+Z로 되돌릴 수 없습니다.** Ctrl+Z를 누르면 앞서 Windows에서 수행한 다른 작업이 취소될 수 있습니다. 실행 취소가 필요한 작업은 시작 전에 연동을 끄세요.
+
+창을 닫아도 연동 설정은 유지됩니다. Windows 기본 복사로 돌아가거나 프로그램을 업데이트·이동·삭제하려면 **기존 실행 파일에서 먼저 연동을 끄세요.** [연동 해제와 제거 방법](docs/guide.md#연동-해제와-제거)
+
+## 작업 관리와 데이터 보호
+
+- **진행 상황**　속도 그래프와 진행 막대를 한 창에서 확인합니다. **상세 보기**를 펼치면 현재 파일명, 파일별 진행률, 원본과 대상 경로가 표시됩니다.
+- **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다.
+- **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다.
+- **파일 내용 검증**　설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
+- **드라이브 간 이동**　검증 설정과 관계없이 쓰기 완료를 요청하고 내용을 대조합니다. 원본을 삭제하기 직전에도 원본과 대상의 식별자와 내용을 다시 확인합니다.
+
+## 지원 환경
+
+Windows 10·11 x64용입니다. **0.1.0은 Windows 10 22H2와 로컬 NTFS에서 검증한 서명되지 않은 평가판**입니다. Windows 11의 탐색기 연동은 추가 검증이 필요합니다.
+
+정션과 심볼릭 링크, 온라인 전용 파일, 압축 파일 내부와 가상 폴더는 탐색기에서 처리하세요. 폴더의 추가 스트림, 소유권, 접근 권한과 하드링크 관계까지 보존해야 하는 백업에는 적합하지 않습니다. [지원 제한](docs/guide.md#지원-제한) · [데이터 보호 방식](docs/transfer.md)
+
+## 명령줄에서 사용하기
+
+대상 폴더는 미리 만들어 둡니다. 다음은 각각 독립적인 PowerShell 예시입니다.
 
 ```powershell
-.\blink-copy.exe copy --verify "D:\자료\사진" "D:\백업"
-.\blink-copy.exe move --keep-both "D:\자료\도면" "E:\백업"
-.\blink-copy.exe copy-here "D:\백업"
-.\blink-copy.exe gui paste "E:\백업"
+# 파일 내용을 검증하며 복사
+.\blink-copy.exe copy --verify "D:\사진" "E:\백업"
+
+# 이름이 겹치면 두 파일을 모두 유지하며 이동
+.\blink-copy.exe move --keep-both "D:\자료\보고서.pdf" "E:\문서"
+
+# 탐색기에서 Ctrl+C로 복사한 항목을 지정한 폴더에 붙여넣기
+.\blink-copy.exe copy-here "E:\백업"
 ```
 
-- CLI는 기본적으로 기존 대상을 교체하지 않습니다. `--overwrite`, `--skip`, `--keep-both` 중 하나를 선택할 수 있습니다. GUI는 중복이 있을 때 묻습니다.
-- `copy-here`는 복사만 허용합니다. `paste`는 잘라낸 항목을 이동합니다. GUI 붙여넣기는 잘라내기 이동 전에 확인합니다.
-- 다른 볼륨으로 이동할 때는 쓰기 완료 후 파일 내용과 NTFS 스트림을 대조합니다. 반영된 결과와 원본을 다시 확인한 뒤 원본을 삭제합니다. 취소해도 앞서 완료한 항목이 되돌아가지는 않습니다.
-- 기본 소형 파일 경로는 장치에 따라 HDD 1개, SSD 8개, USB 이동식 NTFS 32개의 작업자를 재사용합니다. 대기열을 제한하고 원본 잠금과 임시 파일을 유지합니다. 명시적 선행 읽기는 꺼져 있습니다.
+명령줄의 기본 동작은 이름 충돌 시 중단입니다. `--skip`, `--keep-both`, `--overwrite` 중 하나를 지정할 수 있습니다. 자동화할 때는 [종료 코드와 콘솔 빌드 안내](docs/guide.md#명령줄)를 참고하세요.
 
-## 프로젝트 전용 Rust 환경
+## 소스에서 빌드하기
 
-처음 복제한 뒤 프로젝트 루트의 PowerShell에서 한 번 실행합니다. Windows의 `curl.exe`와 `certutil.exe`를 사용해 공식 rustup을 내려받고 SHA-256을 확인합니다.
+Windows x64의 PowerShell에서 저장소 루트로 이동한 뒤 실행합니다. 프로젝트 전용 Rust 도구와 캐시는 `.tools` 아래에 설치됩니다.
 
 ```powershell
 .\rust.cmd setup
+.\rust.cmd cargo fetch --locked
+.\scripts\package.ps1
 ```
 
-이후에는 개발 명령 앞에 `.\rust.cmd`를 붙입니다.
+결과물은 `target\dist` 아래에 생성됩니다. [빌드 및 테스트](docs/development.md) · [벤치마크](docs/benchmarking.md) · [검증 기록](docs/release.md) · [설계 사양](docs/rust-win32-file-copy.md) · [개발 현황](docs/roadmap.md) · [제3자 고지](docs/third-party.md)
 
-```powershell
-.\rust.cmd cargo run -- --help
-.\rust.cmd cargo test --frozen --all-targets --all-features
-.\rust.cmd cargo fmt --check
-.\rust.cmd cargo clippy --frozen --all-targets --all-features -- -D warnings
-.\rust.cmd cargo build --frozen --release
-.\rust.cmd cargo build --frozen --release --features desktop --target-dir target\desktop
-```
-
-Rust 버전과 구성 요소는 [rust-toolchain.toml](rust-toolchain.toml)에 고정합니다. [rust.cmd](rust.cmd)는 Windows x64 GNU 툴체인과 함께 제공되는 링커를 사용합니다. 버전을 변경했다면 `.\rust.cmd setup`을 다시 실행합니다.
-
-| 경로 | 용도 |
-| --- | --- |
-| `.tools\rustup` | 컴파일러, 표준 라이브러리, 링커, rustfmt, Clippy |
-| `.tools\cargo` | rustup 실행 파일, Cargo 패키지와 Git 의존성 캐시 |
-| `.tools\tmp` | 명령 실행 중 사용하는 임시 폴더 |
-| `target` | 빌드 결과물 |
-
-위 경로는 Git에서 제외됩니다. `.\rust.cmd rustc --print sysroot`로 현재 컴파일러가 이 프로젝트의 `.tools`를 사용하는지 확인할 수 있습니다.
-
-환경 변수는 명령 실행 중에만 바뀝니다. 직접 실행한 `cargo`나 IDE에는 이 설정이 자동으로 적용되지 않습니다. Windows 시스템 도구와 Git, 상위 폴더의 Cargo 설정은 공유될 수 있습니다.
-
-기본 빌드는 콘솔에서 종료를 기다리는 CLI와 GUI를 함께 지원합니다. `desktop` 빌드는 콘솔 창이 뜨지 않게 Windows 하위 시스템을 사용합니다. GUI와 명령줄은 같은 엔진을 사용합니다.
-
-배포용 ZIP은 `.\scripts\package.ps1`로 생성합니다. `target\dist` 아래 새 폴더에 실행 파일, 사용 설명서, 의존성 고지, ZIP과 체크섬이 만들어집니다. [평가판 검증 기록](docs/release.md)에서 실제 응답 시간과 지원 한계를 확인할 수 있습니다.
-
-## Saetta와 Blink Copy 비교
-
-[7개 방향의 최초 비교 결과](docs/benchmarks/matrix/README.md)에서 Blink 기준본과 Saetta의 복사 126건을 확인할 수 있습니다. [상세 표](docs/benchmarks/matrix/report.md)는 원본 준비와 검증, 복사, 대상 쓰기 완료 대기를 구분합니다. 이 자료의 단일 파일은 USB까지 모두 2 GiB였습니다. [최종 배포본과 기준본의 1만 파일 비교](docs/benchmarks/regression.md)는 별도로 진행했습니다.
-
-[USB 핸들 닫기와 동시 복사 수 분석](docs/benchmarks/copy-usb.md)과 [드라이브별 측정값 CSV](docs/benchmarks/copy-usb.csv)를 확인할 수 있습니다. 이전 [선행 읽기 해제](docs/benchmarks/copy-no-prefetch.md), [선행 읽기 사용](docs/benchmarks/copy-prefetch.md), [임시 파일 처리 개선](docs/benchmarks/copy-publish.md), [병렬 처리 측정](docs/benchmarks/copy-parallel.md), [순차 처리 기준](docs/benchmarks/copy-10000.md)도 보관합니다.
-
-기본 시험은 **HDD와 SSD에서만** 실행합니다. USB는 사용자가 요청하거나 USB 관련 문제를 재현할 때만 별도로 실행합니다. 소형 파일은 4 KiB 10,000개, 단일 대용량 파일은 D·E 사이에서 2 GiB, F가 포함된 모든 방향에서 750 MiB입니다. 프로그램별 3회씩 같은 원본으로 측정합니다. D·F에서는 Saetta, E에서는 Blink Copy가 1·3회차에 먼저 실행되며 두 번째 회차는 순서를 바꿉니다. 탐색기와 예열 복사는 제외합니다.
-
-```powershell
-.\rust.cmd cargo build --release --locked --bins --example compare
-.\target\release\examples\compare.exe small
-```
-
-드라이브별 대용량 시험과 혼합 폴더·트리까지 포함하는 확장 시험은 아래에서 하나를 선택합니다.
-
-| 명령 | 범위 |
-|---|---|
-| `compare.exe large` | D→D, E→E 각 2 GiB. 같은 드라이브에 여유 공간 4.25 GiB 이상 필요 |
-| `matrix.exe standard` | D→D, E→E, D↔E 양방향의 3개 유형 전부. 두 프로그램 각 3회, 총 72건 |
-| `compare.exe large --usb` | F→F 단일 750 MiB. 여유 공간 1,756 MiB 이상 필요 |
-| `compare.exe small --usb` | F→F 소형 파일 1만 개 |
-| `matrix.exe EF large` 또는 `matrix.exe FE large` | 지정한 방향만 750 MiB로 비교 |
-| `matrix.exe all` | USB를 명시적으로 포함한 전체 7방향, 총 126건 |
-
-`matrix.exe`를 사용하려면 `.\rust.cmd cargo build --release --frozen --bins --example matrix`로 빌드합니다. 결과는 `target`에 남습니다. `scripts\summarize-matrix.ps1`의 `-FixedOnly` 옵션으로 D·E의 72건을 집계할 수 있습니다. 이전 USB 2 GiB 결과와 750 MiB 결과를 하나의 표본으로 합치지 않습니다. `stages.exe`의 일반·반영·선행 읽기 진단에서도 F를 기본 제외합니다. USB를 검사할 때만 `--usb`를 붙이거나 USB 전용 `stages.exe usb`를 사용합니다.
-
-- 선택한 드라이브에 일반 폴더 `test`가 있어야 합니다. 설치된 [Saetta 1.4.9.0](docs/benchmarks/saetta-1.4.9.md)의 실행 별칭을 사용하며 경로를 포함한 이력이 켜져 있고 복사 중 해시 검증이 꺼져 있어야 합니다. 앱 설정은 그대로 두고 Saetta에 작업 이력이 남습니다.
-- `test\blink-copy-<모드>-<번호>-r<회차>`에만 시험 데이터를 만듭니다. 복사본은 검증 직후, 공통 원본은 두 복사와 원본 검증이 끝난 뒤 정리합니다. 실패한 드라이브의 미검증 자료는 남기고 다음 드라이브를 진행합니다.
-- [측정 기준](docs/rust-win32-file-copy.md#드라이브별-복사-비교)에 따라 원본과 복사본이 모두 검증된 회차·드라이브만 `target\compare-<모드>-<번호>.csv`에 기록합니다. 준비·원본 검증은 회차별로 드라이브당 한 번만 잰 공통값입니다. 복사·대상 검증은 프로그램별로 따로 잽니다. `compare.exe`의 대용량 시험과 `matrix.exe`의 모든 시험에서 원본과 대상의 쓰기 완료 대기 시간도 잽니다. 소형 시험의 flush 열은 0으로 기록합니다.
-- 이미 1회차가 끝났다면 `compare.exe small --from-round 2`로 2·3회차만 실행할 수 있습니다. 별도 CSV를 만들며 이전 CSV와 자동으로 합산하지 않습니다.
-
-프로젝트 내부에서 Blink Copy만 점검하려면 릴리스 빌드 후 `.\rust.cmd cargo run --release --example baseline`을 사용합니다. 기본값은 10,000개 1회입니다. 이전 [Blink Copy 기준 측정](docs/copyfile2-baseline.md)과 [탐색기 포함 30,000개 비교](docs/benchmarks/copy-30000.md)는 당시 조건으로 남겨 두었습니다.
+문제가 발생하면 [GitHub 이슈](https://github.com/Ahsrada/blink-copy/issues)에 Windows 버전, 사용한 복사·이동 방법, 재현 순서와 오류 메시지를 남겨 주세요. 화면이나 이력 파일에 포함된 개인 경로는 가려 주세요.

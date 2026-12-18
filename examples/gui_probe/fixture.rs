@@ -106,18 +106,24 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(parent: &Path, case: Case) -> Result<Self> {
-        let root = parent.join(case.name());
+        // Both detail paths should exceed the width of their edit controls.
+        let root = parent.join(if case == Case::Details {
+            "프로젝트별 원본 자료와 최종 산출물 백업 및 정리 작업"
+        } else {
+            case.name()
+        });
         fs::create_dir(&root)?;
         let mut guards = vec![pin(&root)?];
         let source = root.join(SOURCE);
-        let n = if case.large() {
-            common::SMALL_COUNT
-        } else if case == Case::Batch {
-            2
-        } else {
-            1
+        let (n, file_size) = match case {
+            Case::Details => (3, 1024 * 1024 * 1024),
+            Case::Complete | Case::Cancel | Case::Queue => {
+                (common::SMALL_COUNT, common::SMALL_BYTES)
+            }
+            Case::Batch => (2, common::SMALL_BYTES),
+            _ => (1, common::SMALL_BYTES),
         };
-        let original = common::create_source(&source, n, common::SMALL_BYTES)?;
+        let original = common::create_source(&source, n, file_size)?;
         guards.push(pin(&source)?);
         let input = if case.large() {
             source
@@ -158,6 +164,10 @@ impl Fixture {
 
     pub(super) fn unlock(&mut self) {
         self.lock.take();
+    }
+
+    pub(super) fn is_source_name(&self, name: &str) -> bool {
+        self.original.files.contains_key(std::ffi::OsStr::new(name))
     }
 
     pub(super) fn batch_input(&self) -> Result<String> {
@@ -296,7 +306,12 @@ impl Fixture {
                 }
                 output
             }
-            Case::Complete | Case::Quiet | Case::Batch | Case::Retry | Case::Queue => Manifest {
+            Case::Complete
+            | Case::Details
+            | Case::Quiet
+            | Case::Batch
+            | Case::Retry
+            | Case::Queue => Manifest {
                 files: self.original.files.clone(),
                 file_size: self.original.file_size,
             },

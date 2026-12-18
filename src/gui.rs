@@ -1,6 +1,8 @@
 //! Native progress window. Only this thread touches HWNDs. Queue's worker owns
 //! the transfer and observes pause, cancel and individual conflict replies.
+mod changes;
 mod dialogs;
+mod history;
 mod native;
 mod view;
 
@@ -47,6 +49,7 @@ enum Page {
 struct App {
     ui: Window,
     queue: Queue,
+    history: history::History,
     page: Page,
     previous: Page,
     selected: JobId,
@@ -94,9 +97,13 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
             format!("저장된 설정을 읽을 수 없어 작업을 시작하지 않았습니다.\n{error}"),
         )
     })?;
-    let mut queue = Queue::new()?;
+    let mut queue = Queue::new(|| {
+        let mut changes = changes::Changes::default();
+        move |event: crate::transfer::Change<'_>| changes.notify(event)
+    })?;
     let verify = settings.verify || initial.as_ref().is_some_and(|r| r.verify);
     let standalone = initial.is_none();
+    let mut history = history::History::default();
     let selected = if let Some(mut request) = initial {
         request.verify = verify;
         let start = Instant::now();
@@ -120,6 +127,7 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
             if clean_success(&s) && s.elapsed < Duration::from_millis(500) {
                 return Ok(());
             }
+            history.update(std::slice::from_ref(&s), id);
             if s.status.is_finished()
                 || s.conflict.is_some()
                 || start.elapsed() >= Duration::from_millis(500)
@@ -137,6 +145,7 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
     let mut app = App {
         ui,
         queue,
+        history,
         selected,
         standalone,
         listed: Vec::new(),
@@ -147,17 +156,15 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
         completed_at: None,
         closing: None,
         polling: false,
-        focus: None,
+        focus: Some(if standalone {
+            Id::Sources
+        } else {
+            Id::Selector
+        }),
         truncated: false,
         cut_input: None,
     };
     app.refresh()?;
-    app.ui.show();
-    app.ui.focus(if standalone {
-        Id::Sources
-    } else {
-        Id::Selector
-    });
     app.messages()
 }
 
@@ -205,7 +212,12 @@ impl App {
             while let Some(event) = native::next_event() {
                 update = true;
                 match event {
-                    Event::Close => self.close(),
+                    Event::Close(hwnd) if self.ui.hwnd == hwnd => self.close(),
+                    Event::Close(_) => {}
+                    Event::Menu(hwnd, id) if self.page == Page::Jobs && self.ui.hwnd == hwnd => {
+                        self.dispatch(id)
+                    }
+                    Event::Menu(_, _) => {}
                     Event::Command(hwnd, code) => {
                         if let Some(id) = self.ui.command(hwnd, code) {
                             self.dispatch(id);
@@ -233,9 +245,14 @@ impl App {
         }
         let jobs = self.queue.snapshots();
         if jobs.iter().any(|s| !s.status.is_finished()) {
+            let question = if jobs.len() == 1 {
+                "작업을 취소하고 창을 닫을까요?"
+            } else {
+                "처리 중인 작업과 대기 중인 작업을 모두 취소하고 닫을까요?"
+            };
             if !confirm(
                 self.ui.hwnd,
-                "처리 중인 작업과 대기 중인 작업을 모두 취소하고 닫을까요?\n이미 완료한 복사·이동과 덮어쓰기는 되돌리지 않습니다.",
+                &format!("{question}\n이미 완료한 복사·이동과 덮어쓰기는 되돌리지 않습니다."),
             ) {
                 return;
             }
@@ -380,12 +397,22 @@ impl App {
         }
     }
 
+    // Explorer registration belongs to this installation and user. Do not
+    // restore it from settings.toml or query the registry on every timer tick.
+    fn sync_default_copy(&mut self) {
+        let state = crate::default_copy::enabled().map_err(|error| error.kind());
+        if let Ok(enabled) = state {
+            self.ui.check(Id::DefaultCopy, enabled);
+        }
+        view::default_copy_status(&mut self.ui, state, crate::default_copy::available());
+    }
+
     fn action(&mut self, id: Id) -> io::Result<()> {
         use Id::*;
         let owner = self.ui.hwnd;
         match id {
             NewJob => self.go(Page::New),
-            Jobs if self.selected != 0 => {
+            Jobs | WaitingJob if self.selected != 0 => {
                 if let Some(waiting) = self
                     .queue
                     .snapshots()
@@ -398,6 +425,7 @@ impl App {
             }
             Settings if self.page != Page::Settings => {
                 self.previous = self.page;
+                self.sync_default_copy();
                 self.go(Page::Settings);
             }
             Back if self.page == Page::Settings => self.go(self.previous),
@@ -413,29 +441,16 @@ impl App {
                     false,
                 );
             }
-            Enable | Disable if self.page == Page::Settings => {
-                let enable = id == Enable;
-                let prompt = if enable {
-                    "이 사용자 계정의 탐색기 우클릭 메뉴에 Blink Copy 명령을 등록할까요?\nWindows 기본 복사 동작은 유지됩니다."
-                } else {
-                    "현재 실행 파일이 등록한 Blink Copy 탐색기 메뉴를 제거할까요?"
-                };
-                if confirm(owner, prompt) {
-                    if enable {
-                        crate::shell::enable()?;
-                    } else {
-                        crate::shell::disable()?;
-                    }
-                    notice(
-                        owner,
-                        if enable {
-                            "탐색기 메뉴를 등록했습니다."
-                        } else {
-                            "탐색기 메뉴를 제거했습니다."
-                        },
-                        false,
-                    );
+            DefaultCopy if self.page == Page::Settings => {
+                // BS_AUTOCHECKBOX changes the check before BN_CLICKED. Revert
+                // on failure even when the subsequent status read also fails.
+                let enable = self.ui.checked(DefaultCopy);
+                let result = crate::default_copy::set_enabled(enable);
+                if result.is_err() {
+                    self.ui.check(DefaultCopy, !enable);
                 }
+                self.sync_default_copy();
+                result?;
             }
             AddFiles => self.fill(&dialogs::files(owner, false)?, None)?,
             AddFolder => {
@@ -490,9 +505,10 @@ impl App {
                     self.queue.set_paused(s.id, s.status != Status::Paused);
                 }
             }
-            Cancel => {
+            Cancel if self.page == Page::Jobs && self.listed.len() > 1 => {
                 if let Some(s) = self.queue.snapshot(self.selected)
                     && !s.status.is_finished()
+                    && s.status != Status::Cancelling
                     && confirm(
                         owner,
                         &format!(
@@ -551,24 +567,24 @@ impl App {
         }
         self.polling =
             self.completed_at.is_some() || snapshots.iter().any(|s| !s.status.is_finished());
+        self.history.update(&snapshots, self.selected);
+        self.ui.activate(self.page == Page::Jobs);
         if unsafe { IsIconic(self.ui.hwnd) } != 0 {
             self.polling = true;
             return Ok(false);
         }
         self.ui.update_dpi()?;
-        let waiting = snapshots.iter().find(|s| s.conflict.is_some());
         let selected = snapshots.iter().find(|s| s.id == self.selected);
         view::header(
             &mut self.ui,
             self.page,
             !snapshots.is_empty(),
-            waiting.map(|s| s.id),
-            self.selected,
+            snapshots.iter().any(|s| s.conflict.is_some()),
         );
         match (self.page, selected) {
             (Page::Settings, _) => view::settings(&mut self.ui)?,
             (Page::Jobs, Some(s)) => {
-                if !self.ui.open_combo(Id::Selector) {
+                if snapshots.len() > 1 && !self.ui.open_combo(Id::Selector) {
                     let index = (s.id - 1) as usize;
                     let states = snapshots.iter().map(view::status);
                     if !states.clone().eq(self.listed.iter().copied()) {
@@ -589,12 +605,15 @@ impl App {
                         Id::Selector
                     });
                 }
-                view::job(
-                    &mut self.ui,
-                    s,
-                    self.expanded,
-                    snapshots.iter().any(|j| j.status.is_finished()),
-                )?;
+                self.ui.allow_cancel_one(
+                    snapshots.len() > 1
+                        && !s.status.is_finished()
+                        && s.status != Status::Cancelling,
+                );
+                self.ui.set_plot(self.history.samples(s.id), s);
+                self.ui
+                    .set_detail_style(self.expanded && s.conflict.is_none())?;
+                view::job(&mut self.ui, s, self.expanded, &snapshots)?;
             }
             _ => {
                 let moving = self.ui.selection(Id::Operation) == 1;
@@ -602,6 +621,7 @@ impl App {
                 view::new_job(&mut self.ui, moving, verify)?;
             }
         }
+        self.ui.present();
         if let Some(id) = self.focus.take() {
             self.ui.focus(id);
         }

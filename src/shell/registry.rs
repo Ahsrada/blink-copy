@@ -18,18 +18,18 @@ use windows_sys::Win32::{
     UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify},
 };
 
-fn wide(value: &str) -> Vec<u16> {
+pub(crate) fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
-fn check(code: u32) -> io::Result<()> {
+pub(crate) fn check(code: u32) -> io::Result<()> {
     match code {
         ERROR_SUCCESS => Ok(()),
         _ => Err(io::Error::from_raw_os_error(code as i32)),
     }
 }
 
-struct OpenKey(HKEY);
+pub(crate) struct OpenKey(pub(crate) HKEY);
 
 impl Drop for OpenKey {
     fn drop(&mut self) {
@@ -39,7 +39,22 @@ impl Drop for OpenKey {
 }
 
 impl OpenKey {
-    fn matches(&self, key: &Key) -> io::Result<bool> {
+    pub(crate) fn set_string(&self, name: &str, content: &str) -> io::Result<()> {
+        let data = wide(content);
+        // SAFETY: the byte length includes exactly one NUL code unit.
+        check(unsafe {
+            RegSetValueExW(
+                self.0,
+                wide(name).as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr().cast(),
+                size_of_val(data.as_slice()) as u32,
+            )
+        })
+    }
+
+    pub(crate) fn matches(&self, key: &Key) -> io::Result<bool> {
         let (mut children, mut values) = (0, 0);
         // SAFETY: the two requested counts have live output slots.
         check(unsafe {
@@ -92,11 +107,11 @@ impl OpenKey {
 }
 
 // KTM aborts the pending registry transaction when its last handle closes.
-// There is deliberately no fallback to non-transactional writes.
-pub(super) struct Transaction(OwnedHandle);
+// The static verbs always require this transaction.
+pub(crate) struct Transaction(OwnedHandle);
 
 impl Transaction {
-    pub(super) fn begin() -> io::Result<Self> {
+    pub(crate) fn begin() -> io::Result<Self> {
         // SAFETY: all optional inputs are null and KTM supplies the defaults.
         let raw = unsafe { CreateTransaction(null_mut(), null_mut(), 0, 0, 0, 0, null()) };
         if raw == INVALID_HANDLE_VALUE {
@@ -165,18 +180,7 @@ impl Registry for Transaction {
             return Err(conflict(&key.path));
         }
         for (name, content) in &key.values {
-            let data = wide(content);
-            // SAFETY: the byte length includes exactly one NUL code unit.
-            check(unsafe {
-                RegSetValueExW(
-                    opened.0,
-                    wide(name).as_ptr(),
-                    0,
-                    REG_SZ,
-                    data.as_ptr().cast(),
-                    size_of_val(data.as_slice()) as u32,
-                )
-            })?;
+            opened.set_string(name, content)?;
         }
         Ok(())
     }
@@ -205,7 +209,7 @@ impl Registry for Transaction {
     }
 }
 
-pub(super) fn notify() {
+pub(crate) fn notify() {
     // SAFETY: association change notifications require two null item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
 }

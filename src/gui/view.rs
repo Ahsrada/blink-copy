@@ -16,32 +16,30 @@ pub(super) trait Frame {
     fn end(&mut self, height: i32) -> io::Result<()>;
 }
 
-pub(super) fn header(
-    ui: &mut impl Frame,
-    page: Page,
-    has_jobs: bool,
-    waiting: Option<JobId>,
-    selected: JobId,
-) {
+pub(super) fn header(ui: &mut impl Frame, page: Page, has_jobs: bool, waiting: bool) {
     ui.begin();
-    ui.place(Id::Heading, 18, 15, 213, 32);
-    if page != Page::New {
-        ui.place(Id::NewJob, 239, 15, 96, 31);
+    if page == Page::Jobs {
+        return;
     }
-    if page != Page::Jobs || waiting.is_some_and(|s| s != selected) {
+    if page == Page::New {
+        ui.place(Brand, 22, 18, 30, 30);
+        ui.place(Heading, 62, 16, 222, 34);
+    } else {
+        ui.place(Heading, 22, 16, 238, 34);
+    }
+    if has_jobs {
         ui.text(
-            Id::Jobs,
-            if waiting.is_some() {
+            Jobs,
+            if waiting {
                 "결정 대기"
             } else {
                 "작업 목록"
             },
         );
-        ui.enable(Id::Jobs, has_jobs);
-        ui.place(Id::Jobs, 343, 15, 107, 31);
+        ui.place(Jobs, if page == Page::New { 304 } else { 394 }, 16, 104, 34);
     }
-    if page != Page::Settings {
-        ui.place(Id::Settings, 458, 15, 90, 31);
+    if page == Page::New {
+        ui.place(Settings, 420, 16, 78, 34);
     }
 }
 
@@ -112,7 +110,7 @@ fn fraction(value: u64, total: u64) -> u32 {
     }
 }
 
-fn position(s: &Snapshot) -> u32 {
+pub(super) fn position(s: &Snapshot) -> u32 {
     if s.status == Status::Completed {
         return 1000;
     }
@@ -207,27 +205,29 @@ pub(super) fn label(s: &Snapshot) -> String {
 
 pub(super) fn new_job(ui: &mut impl Frame, moving: bool, verify: bool) -> io::Result<()> {
     ui.caption("새 작업  ·  Blink Copy");
-    ui.text(Heading, "새 작업");
-    ui.place(SourceLabel, 18, 66, 530, 22);
-    ui.place(Sources, 18, 94, 530, 102);
-    ui.place(AddFiles, 18, 205, 116, 30);
-    ui.place(AddFolder, 142, 205, 116, 30);
-    ui.place(Paste, 266, 205, 116, 30);
-    ui.place(Clear, 432, 205, 116, 30);
-    ui.place(DestLabel, 18, 252, 530, 22);
-    ui.place(Destination, 18, 279, 411, 28);
-    ui.place(Browse, 437, 277, 111, 31);
-    ui.place(Operation, 18, 336, 94, 100);
-
-    let hint = if moving {
-        "이동한 항목은 원본 위치에서 사라집니다."
-    } else if verify {
-        "내용 검증 켜짐    ·    Ctrl+Enter 시작"
-    } else {
-        "중복 항목은 확인 후 처리합니다."
-    };
-    ui.text(Hint, hint);
-    ui.place(Hint, 124, 336, 288, 25);
+    ui.text(Heading, "Blink Copy");
+    ui.place(SourceLabel, 22, 66, 74, 32);
+    ui.place(AddFiles, 102, 66, 92, 32);
+    ui.place(AddFolder, 202, 66, 92, 32);
+    ui.place(Paste, 302, 66, 96, 32);
+    ui.place(Clear, 406, 66, 92, 32);
+    // Leave a gutter around both edit controls for their focus borders.
+    ui.place(Sources, 34, 120, 452, 91);
+    ui.place(DestLabel, 22, 238, 476, 22);
+    ui.place(Destination, 34, 276, 345, 20);
+    ui.place(Browse, 401, 268, 97, 36);
+    ui.place(Operation, 22, 335, 94, 112);
+    ui.text(
+        Hint,
+        if moving {
+            "이동하면 원본 위치에서 사라집니다."
+        } else if verify {
+            "복사 후 파일 내용을 검증합니다."
+        } else {
+            "중복 항목은 확인 후 처리합니다."
+        },
+    );
+    ui.place(Hint, 130, 336, 232, 32);
     ui.text(
         Start,
         if moving {
@@ -236,41 +236,66 @@ pub(super) fn new_job(ui: &mut impl Frame, moving: bool, verify: bool) -> io::Re
             "복사 시작"
         },
     );
-    ui.place(Start, 420, 332, 128, 34);
-    ui.end(385)
+    ui.place(Start, 370, 332, 128, 40);
+    ui.end(394)
+}
+
+pub(super) fn default_copy_status(
+    ui: &mut impl Frame,
+    registered: Result<bool, io::ErrorKind>,
+    available: bool,
+) {
+    // A missing DLL must not prevent removal of an existing registration.
+    let (enabled, note) = match (registered, available) {
+        (Err(io::ErrorKind::AlreadyExists), _) => (
+            false,
+            "다른 설치나 변경된 등록 정보가 있습니다. 기존 설치를 확인하세요.",
+        ),
+        (Err(_), _) => (
+            false,
+            "탐색기 연동 상태를 확인할 수 없어 변경할 수 없습니다.",
+        ),
+        (Ok(false), false) => (
+            false,
+            "blink-copy.exe와 blink_copy_shell.dll을 같은 로컬 폴더에 두세요.",
+        ),
+        (Ok(true), false) => (
+            true,
+            "연동 파일을 열 수 없습니다. 스위치를 끄면 등록을 해제합니다.",
+        ),
+        (Ok(_), true) => (
+            true,
+            "Blink Copy가 복사와 이동(잘라내기 포함)을 처리합니다.",
+        ),
+    };
+    ui.enable(DefaultCopy, enabled);
+    ui.text(ShellState, note);
 }
 
 pub(super) fn settings(ui: &mut impl Frame) -> io::Result<()> {
     ui.caption("설정  ·  Blink Copy");
     ui.text(Heading, "설정");
-    ui.place(Verify, 18, 65, 530, 26);
-    ui.place(VerifyNote, 38, 92, 506, 23);
-    ui.place(ThemeLabel, 18, 135, 100, 24);
-    ui.place(Theme, 125, 135, 213, 160);
-    ui.place(Save, 412, 131, 136, 32);
-    ui.place(Session, 18, 169, 530, 23);
-    ui.place(ShellLabel, 18, 216, 530, 27);
-    ui.place(ShellNote, 18, 247, 530, 23);
-    ui.place(Enable, 18, 280, 130, 31);
-    ui.place(Disable, 157, 280, 130, 31);
-    ui.place(Keys, 18, 331, 530, 24);
-    ui.place(Hint, 18, 365, 404, 24);
-    ui.text(Hint, "Ctrl+Shift+V  파일 붙여넣기       Ctrl+D  상세 보기");
-    ui.place(Back, 434, 361, 114, 32);
-    ui.end(412)
+    ui.place(Verify, 22, 67, 476, 28);
+    ui.place(VerifyNote, 22, 97, 476, 22);
+    ui.place(ThemeLabel, 22, 142, 170, 32);
+    ui.place(Theme, 304, 141, 194, 154);
+    ui.place(Session, 22, 178, 476, 22);
+    ui.place(DefaultCopy, 22, 218, 476, 28);
+    ui.place(ShellNote, 22, 247, 476, 21);
+    ui.place(ShellState, 22, 268, 476, 21);
+    ui.place(UndoNote, 22, 289, 476, 21);
+    ui.place(Back, 22, 334, 106, 36);
+    ui.place(Save, 370, 332, 128, 40);
+    ui.end(394)
 }
 
-fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()> {
+fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict, y: i32) -> io::Result<()> {
     let same = c.source_dir == c.target_dir;
-    ui.text(Summary, "대상에 같은 이름의 항목이 있습니다");
-    ui.place(Summary, 18, 105, 530, 32);
+    ui.text(Summary, "같은 이름의 항목이 있습니다");
+    ui.place(Summary, 20, y, 408, 32);
     ui.text(From, "원본");
-    ui.place(From, 18, 153, 50, 22);
-    ui.place(To, 18, 215, 50, 22);
     ui.text(Source, &display_path(&c.source));
     ui.text(Target, &display_path(&c.target));
-    ui.place(Source, 74, 155, 474, 22);
-    ui.place(Target, 74, 217, 474, 22);
     ui.text(
         SourceMeta,
         &metadata(c.source_dir, c.source_bytes, c.source_modified),
@@ -279,8 +304,14 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()>
         TargetMeta,
         &metadata(c.target_dir, c.target_bytes, c.target_modified),
     );
-    ui.place(SourceMeta, 74, 177, 474, 22);
-    ui.place(TargetMeta, 74, 239, 474, 22);
+    for (offset, label, path, meta) in [
+        (52, From, Source, SourceMeta),
+        (113, To, Target, TargetMeta),
+    ] {
+        ui.place(label, 20, y + offset, 42, 22);
+        ui.place(path, 66, y + offset + 2, 362, 22);
+        ui.place(meta, 66, y + offset + 25, 362, 22);
+    }
     ui.text(
         ConflictHint,
         if let Some(reason) = c.protected {
@@ -293,10 +324,8 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()>
             "둘 다 유지하면 새 파일 이름에 번호가 붙습니다."
         },
     );
-    ui.place(ConflictHint, 18, 277, 530, 23);
-    ui.place(All, 18, 309, 530, 25);
-    ui.place(Keep, 18, 356, 117, 32);
-    ui.place(Skip, 143, 356, 117, 32);
+    ui.place(ConflictHint, 20, y + 180, 408, 23);
+    ui.place(All, 20, y + 213, 408, 27);
     ui.text(
         Replace,
         if c.source_dir && same {
@@ -306,13 +335,15 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict) -> io::Result<()>
         },
     );
     ui.enable(Replace, same && c.protected.is_none());
-    ui.place(Replace, 268, 356, 117, 32);
-    ui.enable(Cancel, true);
-    ui.place(Cancel, 431, 356, 117, 32);
-    ui.end(406)
+    for (i, id) in [Keep, Skip, Replace].into_iter().enumerate() {
+        ui.place(id, 20 + 140 * i as i32, y + 260, 128, 30);
+    }
+    ui.end(y + 306)
 }
 
 fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
+    const ROW: i32 = 20;
+    const LINE: i32 = 16;
     ui.text(
         From,
         if s.request.sources.len() > 1 {
@@ -321,8 +352,8 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
             "원본"
         },
     );
-    ui.place(From, 18, y, 48, 21);
-    ui.place(To, 18, y + 26, 48, 21);
+    ui.place(From, 20, y, 40, LINE);
+    ui.place(To, 20, y + ROW, 40, LINE);
     let source = s
         .request
         .sources
@@ -331,15 +362,16 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
         .unwrap_or_default();
     ui.text(Source, &source);
     ui.text(Target, &display_path(&s.request.destination));
-    ui.place(Source, 70, y + 2, 478, 21);
-    ui.place(Target, 70, y + 28, 478, 21);
-    let mut top = y + 55;
+    ui.place(Source, 62, y + 1, 366, LINE);
+    ui.place(Target, 62, y + ROW + 1, 366, LINE);
+    let mut top = y + 2 * ROW + 1;
     if let Some((name, sent, total)) = &s.current_file {
-        ui.text(Current, &display_path(name));
-        ui.place(Current, 18, top, 530, 21);
+        let file_name = name.file_name().unwrap_or_default().to_string_lossy();
+        ui.text(Current, &file_name);
+        ui.place(Current, 20, top, 408, LINE);
         let percent = fraction(*sent, *total);
         ui.bar(FileBar, percent);
-        ui.place(FileBar, 18, top + 24, 530, 6);
+        ui.place(FileBar, 20, top + 18, 408, 5);
         ui.text(
             FileRate,
             &format!(
@@ -349,14 +381,14 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
                 size(*total)
             ),
         );
-        ui.place(FileRate, 18, top + 34, 530, 21);
+        ui.place(FileRate, 20, top + 26, 408, LINE);
     } else if !s.status.is_finished() {
         ui.text(FileRate, "현재 전송 중인 파일 없음");
-        ui.place(FileRate, 18, top + 15, 530, 21);
+        ui.place(FileRate, 20, top + 13, 408, LINE);
     }
     // A gap between files must not move the buttons under a user's pointer.
     if !s.status.is_finished() {
-        top += 59;
+        top += 26 + ROW;
     }
     let verification = if s.request.operation == crate::transfer::Operation::Move {
         "다른 드라이브 이동 시 필수"
@@ -378,36 +410,93 @@ fn details(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
         )
     };
     ui.text(Timing, &timing);
-    ui.place(Timing, 18, top, 530, 22);
-    top + 27
+    ui.place(Timing, 20, top, 408, LINE);
+    top + ROW + 1
+}
+
+fn route(s: &Snapshot) -> String {
+    let short = |p: &Path| {
+        let name = p
+            .file_name()
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_else(|| display_path(p));
+        // Leave room for both endpoints, including on long Korean paths.
+        if name.chars().count() <= 14 {
+            name
+        } else {
+            let start: String = name.chars().take(7).collect();
+            let tail = name.char_indices().rev().nth(4).map_or(name.len(), |v| v.0);
+            format!("{start}…{}", &name[tail..])
+        }
+    };
+    let mut from = s
+        .request
+        .sources
+        .first()
+        .map(|p| short(p))
+        .unwrap_or_default();
+    if s.request.sources.len() > 1 {
+        from.push_str(&format!(" 외 {}개", s.request.sources.len() - 1));
+    }
+    format!("{from}   →   {}", short(&s.request.destination)).replace(['\r', '\n'], " ")
 }
 
 pub(super) fn job(
     ui: &mut impl Frame,
     s: &Snapshot,
     expanded: bool,
-    finished: bool,
+    queue: &[Snapshot],
 ) -> io::Result<()> {
     let name = status(s);
     ui.caption(&format!("{name}  ·  Blink Copy"));
-    ui.text(Heading, "작업 목록");
-    ui.place(Selector, 18, 61, 530, 232);
+    let mut y = 16;
+    if queue.len() > 1 {
+        let waiting_elsewhere = queue
+            .iter()
+            .any(|j| j.id != s.id && j.status == Status::Waiting);
+        ui.place(
+            Selector,
+            20,
+            y,
+            if waiting_elsewhere { 302 } else { 408 },
+            232,
+        );
+        if waiting_elsewhere {
+            ui.place(WaitingJob, 332, y, 96, 34);
+        }
+        y += 46;
+    }
     if let Some((_, c)) = &s.conflict {
-        return compare(ui, c);
+        return compare(ui, c, y);
     }
     let pct = position(s);
-    let summary = if s.totals_known && !matches!(s.status, Status::Cancelled | Status::Failed) {
-        format!("{name}    {}%", pct / 10)
+    let done = s.status.is_finished();
+    let summary = if s.status == Status::Completed {
+        if s.skipped != 0 {
+            "작업 완료".to_owned()
+        } else {
+            "완료   100%".to_owned()
+        }
+    } else if s.totals_known && !done {
+        format!("{name}   {}%", pct / 10)
     } else {
         name.into()
     };
-    ui.text(Summary, &summary);
-    ui.place(Summary, 18, 100, 530, 30);
+    let rate = if done {
+        format!("평균 {}/s", size(s.average_speed as u64))
+    } else if s.status == Status::Running && s.speed > 0. {
+        format!("{}/s", size(s.speed as u64))
+    } else {
+        String::new()
+    };
+    // Keep the chart's native window text available to assistive technology.
+    ui.text(Graph, &format!("{summary}\n{}\n{rate}", route(s)));
+    ui.place(Graph, 20, y, 408, 124);
     ui.bar(Bar, pct);
-    ui.place(Bar, 18, 140, 530, 12);
+    ui.place(Bar, 20, y + 132, 408, 8);
     let count = if s.totals_known {
         format!(
-            "{} / {}개 완료      {} / {}",
+            "{} / {}개 완료  ·  {} / {}",
             s.files,
             s.total_files,
             size(
@@ -427,41 +516,36 @@ pub(super) fn job(
         )
     };
     ui.text(Count, &count);
-    ui.place(Count, 18, 162, 530, 23);
-    let rate = if s.status.is_finished() {
-        format!(
-            "경과 {}     평균 {}/s     실패 {}개     건너뜀 {}개",
-            time(s.elapsed),
-            size(s.average_speed as u64),
-            s.failed,
-            s.skipped
-        )
+    ui.place(Count, 20, y + 150, 293, 24);
+    let duration = if done {
+        format!("경과 {}", time(s.elapsed))
     } else {
-        let eta = s.eta.map(time).unwrap_or_else(|| "—".into());
-        format!("현재 {}/s     남은 시간 {eta}", size(s.speed as u64))
+        s.eta
+            .map(|v| format!("남은 시간 {}", time(v)))
+            .unwrap_or_default()
     };
-    ui.text(Rate, &rate);
-    ui.place(Rate, 18, 187, 530, 23);
-    let mut top = 220;
+    ui.text(DurationLabel, &duration);
+    ui.place(DurationLabel, 316, y + 150, 112, 24);
+    let mut top = y + 180;
+    if s.failed > 0 || s.skipped > 0 {
+        ui.text(
+            Results,
+            &format!("실패 {}개     건너뜀 {}개", s.failed, s.skipped),
+        );
+        ui.place(Results, 20, top, 408, 22);
+        top += 28;
+    }
     if let Some(error) = &s.error {
         // Keep the exact verbatim path in the exported diagnostic record.
         let detail = error.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "");
         ui.text(ErrorText, &detail);
-        ui.place(ErrorText, 18, top, 530, 61);
+        ui.place(ErrorText, 20, top, 408, 61);
         top += 67;
     }
     if expanded {
         top = details(ui, s, top);
-        if !s.status.is_finished() {
-            ui.text(
-                Results,
-                &format!("실패 {}개     건너뜀 {}개", s.failed, s.skipped),
-            );
-            ui.place(Results, 18, top, 530, 22);
-            top += 25;
-        }
     }
-    top += 6;
+    top += 4;
     ui.text(
         Details,
         if expanded {
@@ -470,14 +554,15 @@ pub(super) fn job(
             "상세 보기"
         },
     );
-    ui.place(Details, 18, top, 111, 32);
-    ui.place(History, 137, top, 105, 32);
-    ui.enable(History, finished);
-    if s.status.is_finished() {
+    ui.place(Details, 20, top, 94, 28);
+    if done || (expanded && queue.iter().any(|j| j.status.is_finished())) {
+        ui.place(History, if s.retryable { 122 } else { 248 }, top, 82, 28);
+    }
+    if done {
         if s.retryable {
-            ui.place(Retry, 278, top, 148, 32);
+            ui.place(Retry, 212, top, 134, 28);
         }
-        ui.place(Close, 434, top, 114, 32);
+        ui.place(Close, 354, top, 74, 28);
     } else {
         ui.text(
             Pause,
@@ -487,12 +572,10 @@ pub(super) fn job(
                 "일시정지"
             },
         );
-        ui.place(Pause, 312, top, 114, 32);
-        ui.place(Cancel, 434, top, 114, 32);
+        ui.place(Pause, 338, top, 90, 28);
         ui.enable(Pause, s.status != Status::Cancelling);
-        ui.enable(Cancel, s.status != Status::Cancelling);
     }
-    ui.end(top + 50)
+    ui.end(top + 40)
 }
 
 #[cfg(test)]

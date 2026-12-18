@@ -17,17 +17,54 @@ use windows_sys::Win32::{
     },
 };
 
-pub(super) fn save(pid: u32, hwnd: HWND, path: &Path) -> Result<()> {
+pub(super) struct Frame {
+    rect: RECT,
+    bytes: Vec<u8>,
+}
+
+impl Frame {
+    pub(super) fn save(&self, path: &Path) -> Result<()> {
+        File::create_new(path)?.write_all(&self.bytes)?;
+        eprintln!("GUI 시험 화면  {}", path.display());
+        Ok(())
+    }
+
+    // The bitmap is top-down. Ignore the one-pixel border so a frame around
+    // an otherwise empty owner-drawn control does not pass this check.
+    pub(super) fn painted(&self, area: &RECT) -> bool {
+        let r = self.rect;
+        if area.left < r.left || area.top < r.top || area.right > r.right || area.bottom > r.bottom
+        {
+            return false;
+        }
+        let mut first = None;
+        for y in area.top + 1..area.bottom - 1 {
+            for x in area.left + 1..area.right - 1 {
+                let i = 54 + 4 * ((y - r.top) * (r.right - r.left) + (x - r.left)) as usize;
+                let rgb = &self.bytes[i..i + 3];
+                if *first.get_or_insert(rgb) != rgb {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+pub(super) fn save(pid: u32, hwnd: HWND, path: &Path) -> Result<Frame> {
+    let frame = print(pid, hwnd)?;
+    frame.save(path)?;
+    Ok(frame)
+}
+
+pub(super) fn print(pid: u32, hwnd: HWND) -> Result<Frame> {
     // PrintWindow is synchronous. A hung UI must not block the probe indefinitely.
     let (tx, rx) = mpsc::sync_channel(1);
     let raw = hwnd as usize;
     thread::spawn(move || {
         let _ = tx.send(bitmap(pid, raw as HWND));
     });
-    let bytes = rx.recv_timeout(Duration::from_secs(4))??;
-    File::create_new(path)?.write_all(&bytes)?;
-    eprintln!("GUI 시험 화면  {}", path.display());
-    Ok(())
+    rx.recv_timeout(Duration::from_secs(4))?
 }
 
 fn owned(pid: u32, hwnd: HWND) -> bool {
@@ -42,11 +79,14 @@ fn owned(pid: u32, hwnd: HWND) -> bool {
             return false;
         }
         let count = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
-        String::from_utf16_lossy(&class[..count as usize]) == "BlinkCopy.Main"
+        matches!(
+            String::from_utf16_lossy(&class[..count as usize]).as_str(),
+            super::window::MAIN | super::window::PROGRESS
+        )
     }
 }
 
-fn bitmap(pid: u32, hwnd: HWND) -> Result<Vec<u8>> {
+fn bitmap(pid: u32, hwnd: HWND) -> Result<Frame> {
     let mut rect = RECT::default();
     // SAFETY: the DPI context is local to this short-lived capture thread.
     unsafe {
@@ -129,5 +169,5 @@ fn bitmap(pid: u32, hwnd: HWND) -> Result<Vec<u8>> {
     for pixel in bytes[54..].as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
-    Ok(bytes)
+    Ok(Frame { rect, bytes })
 }

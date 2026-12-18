@@ -36,6 +36,151 @@ impl Drop for Temp {
 }
 
 #[test]
+fn mixed_roots_publish_once_and_folders_appear_before_their_children() {
+    let dir = Temp::new();
+    let mut req = dir.request();
+    req.verify = false;
+    req.destination = dir.0.join("empty");
+    fs::create_dir(&req.destination).unwrap();
+    let bytes = vec![0xa5; 128 * 1024];
+    fs::write(&req.sources[1], &bytes).unwrap();
+    for name in ["first", "second"] {
+        let path = dir.0.join(name);
+        fs::create_dir(&path).unwrap();
+        for n in 0..24u8 {
+            fs::write(path.join(format!("{n}")), [n]).unwrap();
+        }
+        req.sources.push(path);
+    }
+    let state = Progress::default();
+    let mut seen = Vec::new();
+    run_checked(
+        &req,
+        &state,
+        None,
+        Some(&capture(&req, &state).unwrap()),
+        |_| panic!(),
+        |event| {
+            let Change::Published {
+                source,
+                target,
+                directory,
+                replaced,
+                renamed,
+            } = event
+            else {
+                panic!()
+            };
+            assert!(!renamed && !replaced);
+            assert!(source.exists() && target.exists());
+            assert_eq!(target.file_name(), source.file_name());
+            if directory {
+                assert!(fs::read_dir(target).unwrap().next().is_none());
+            } else {
+                assert_eq!(fs::read(target).unwrap(), fs::read(source).unwrap());
+            }
+            seen.push(target.file_name().unwrap().to_owned());
+        },
+    )
+    .unwrap();
+    assert_eq!(seen, ["a", "b", "first", "second"].map(OsString::from));
+    assert_eq!(state.files.load(Relaxed), 50);
+    assert_eq!(state.bytes.load(Relaxed), 6 + bytes.len() as u64 + 48);
+    for name in ["first", "second"] {
+        for n in 0..24u8 {
+            assert_eq!(
+                fs::read(req.destination.join(name).join(format!("{n}"))).unwrap(),
+                [n]
+            );
+        }
+    }
+}
+
+#[test]
+fn publish_only_the_actual_name_and_only_after_a_successful_operation() {
+    for operation in [Operation::Copy, Operation::Move] {
+        for policy in [Policy::Skip, Policy::KeepBoth, Policy::Overwrite] {
+            let dir = Temp::new();
+            let mut req = dir.request();
+            req.operation = operation;
+            let state = Progress::default();
+            let mut events = 0;
+            run_checked(
+                &req,
+                &state,
+                None,
+                None,
+                |_| {
+                    Ok(Decision {
+                        action: policy,
+                        all: true,
+                    })
+                },
+                |event| {
+                    let Change::Published {
+                        source,
+                        target,
+                        directory,
+                        replaced,
+                        renamed,
+                    } = event
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(source.exists(), operation == Operation::Copy);
+                    assert_eq!(renamed, operation == Operation::Move);
+                    assert!(!directory);
+                    assert_eq!(replaced, policy == Policy::Overwrite);
+                    let natural = req.destination.join(source.file_name().unwrap());
+                    assert_eq!(
+                        target.file_name(),
+                        if replaced {
+                            natural
+                        } else {
+                            numbered(&natural, 2, false)
+                        }
+                        .file_name()
+                    );
+                    assert_eq!(fs::read(target).unwrap(), b"source");
+                    events += 1;
+                },
+            )
+            .unwrap();
+            assert_eq!(events, if policy == Policy::Skip { 0 } else { 2 });
+        }
+    }
+}
+
+#[test]
+fn cancellation_after_publication_keeps_only_the_committed_event() {
+    let dir = Temp::new();
+    let mut req = dir.request();
+    req.verify = false;
+    req.destination = dir.0.join("empty");
+    fs::create_dir(&req.destination).unwrap();
+    let state = Progress::default();
+    let mut events = 0;
+    let result = run_checked(
+        &req,
+        &state,
+        None,
+        None,
+        |_| panic!(),
+        |event| {
+            let Change::Published { target, .. } = event else {
+                panic!()
+            };
+            assert!(target.ends_with("a") && target.exists());
+            events += 1;
+            state.cancel();
+        },
+    );
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::Interrupted);
+    assert_eq!(events, 1);
+    assert_eq!(fs::read_dir(req.destination).unwrap().count(), 1);
+}
+
+#[test]
 fn applies_one_conflict_answer_to_the_remaining_items_of_one_job() {
     for policy in [Policy::Skip, Policy::KeepBoth, Policy::Overwrite] {
         let dir = Temp::new();
@@ -251,7 +396,8 @@ fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
         state: &state,
         policy: Policy::Overwrite,
         ask: |_: &Conflict| -> io::Result<Decision> { panic!() },
-        destination_id: win32::file_id(&target).unwrap(),
+        destination: &copy::Destination::open(&target).unwrap(),
+        changed: &mut |_| {},
         pending: Vec::new(),
         published: HashSet::new(),
     };
@@ -260,16 +406,13 @@ fn a_second_alias_cannot_replace_an_item_just_moved_by_the_same_job() {
     let process = |job: &mut Job<'_, _>, name: &str| {
         let path = copy::checked_root(&dir.0.join(name)).unwrap();
         let (id, meta) = inspect(&path).unwrap();
-        job.transfer_root(
-            &Root {
-                path,
-                source: Selected::new(id, &meta),
-                target: target_stamp(&target.join("a")).unwrap(),
-                files: 1,
-                bytes: meta.len(),
-            },
-            &target,
-        )
+        job.transfer_root(&Root {
+            path,
+            source: Selected::new(id, &meta),
+            target: target_stamp(&target.join("a")).unwrap(),
+            files: 1,
+            bytes: meta.len(),
+        })
     };
     process(&mut job, "a").unwrap();
     assert_eq!(

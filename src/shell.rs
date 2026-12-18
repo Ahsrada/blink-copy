@@ -1,7 +1,7 @@
 //! Optional per-user verbs for Explorer's classic context menu.
-mod registry;
+pub(crate) mod registry;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{env, io, path::Path};
 
@@ -23,10 +23,10 @@ fn configure(enabled: bool) -> io::Result<()> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Key {
-    path: String,
-    children: u32,
-    values: Vec<(&'static str, String)>,
+pub(crate) struct Key {
+    pub(crate) path: String,
+    pub(crate) children: u32,
+    pub(crate) values: Vec<(&'static str, String)>,
 }
 
 fn entries(exe: &Path) -> io::Result<Vec<[Key; 2]>> {
@@ -73,7 +73,7 @@ fn entries(exe: &Path) -> io::Result<Vec<[Key; 2]>> {
     Ok(entries)
 }
 
-trait Registry {
+pub(crate) trait Registry {
     fn machine_exists(&self, path: &str) -> io::Result<bool>;
     fn matches(&self, key: &Key) -> io::Result<Option<bool>>;
     fn create(&mut self, key: &Key) -> io::Result<()>;

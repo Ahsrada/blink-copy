@@ -1,0 +1,227 @@
+{
+  "date_local": "2026-12-19",
+  "platform": {
+    "os": "Windows 10 Enterprise 22H2 19045.6456 x64",
+    "explorer": "10.0.19041.4522",
+    "volume": "D: NTFS",
+    "saetta_agent_running": false
+  },
+  "record_copy": {
+    "input": {
+      "name": "Blink-Copy-1797613789612718200.bin",
+      "file_index": "003D000000178918",
+      "size": 524304,
+      "blake3": "1b3e736d3f318b7ab03ce7f178107d1f7512361f65d034699558f4fed4b16272"
+    },
+    "operation": {
+      "aborted": false,
+      "callbacks": [
+        "StartOperations",
+        "PreCopyItem",
+        "PostCopyItem",
+        "FinishOperations"
+      ],
+      "flags": "0x20900604",
+      "operation": "CopyItem",
+      "perform_result": "0x00000000",
+      "performed": true,
+      "post_copy_result": "0x00000000",
+      "post_move_result": null,
+      "undo_invoked": false
+    },
+    "before_exit": {
+      "copied": true,
+      "creation_time_equal": false,
+      "last_write_time_equal": true,
+      "retained": true,
+      "source_id_preserved": true,
+      "target_file_index": "003D000000178919",
+      "undo_tested": false,
+      "verified_streams": [
+        "::$DATA",
+        ":blink-note:$DATA"
+      ]
+    },
+    "explorer_after_exit": {
+      "menu_before": "복사 취소",
+      "ctrl_z_count": 1,
+      "before": {
+        "from": {
+          "bytes": 524304,
+          "file_index": "003D000000178918",
+          "sha256": "b8e9f4d7448ae2a0d0b1321ba4334ba46c7cc8bb413949a9e446878ca47db310",
+          "ads_sha256": "ebece395d110ae518405390e25566d51decb37212235dd0d5a092aeee95d218b"
+        },
+        "to": {
+          "bytes": 524304,
+          "file_index": "003D000000178919",
+          "sha256": "b8e9f4d7448ae2a0d0b1321ba4334ba46c7cc8bb413949a9e446878ca47db310",
+          "ads_sha256": "ebece395d110ae518405390e25566d51decb37212235dd0d5a092aeee95d218b"
+        }
+      },
+      "after": {
+        "from": {
+          "bytes": 524304,
+          "file_index": "003D000000178918",
+          "sha256": "b8e9f4d7448ae2a0d0b1321ba4334ba46c7cc8bb413949a9e446878ca47db310",
+          "ads_sha256": "ebece395d110ae518405390e25566d51decb37212235dd0d5a092aeee95d218b"
+        },
+        "to": null
+      },
+      "menu_redo": "복사 다시 실행",
+      "redo_executed": false
+    }
+  },
+  "blink_copy_verify_same_input": {
+    "creation_time_equal": true,
+    "last_write_time_equal": true,
+    "bytes": 524304,
+    "sha256": "b8e9f4d7448ae2a0d0b1321ba4334ba46c7cc8bb413949a9e446878ca47db310",
+    "ads_sha256": "ebece395d110ae518405390e25566d51decb37212235dd0d5a092aeee95d218b"
+  },
+  "safety_no_undo": {
+    "flags": "0x00900604",
+    "results": [
+      {
+        "callbacks_on_observer": [],
+        "case": "separate_operation",
+        "files_copied": 2
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PreCopyItem",
+          "PostCopyItem",
+          "failed",
+          "FinishOperations"
+        ],
+        "case": "veto_before",
+        "final_after_return": false,
+        "final_at_post": false,
+        "final_at_pre": false,
+        "perform_result": "0x80004004",
+        "post_copy_result": "0x80004004",
+        "second_file_created": false
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PreCopyItem",
+          "PostCopyItem",
+          "FinishOperations"
+        ],
+        "case": "veto_after",
+        "final_after_return": true,
+        "final_at_post": true,
+        "final_at_pre": false,
+        "perform_result": "0x80004004",
+        "post_copy_result": "0x00000000",
+        "second_file_created": false
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PreCopyItem",
+          "PostCopyItem",
+          "FinishOperations"
+        ],
+        "flags": "0x00900604",
+        "operation": "CopyItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": "0x00000000",
+        "post_move_result": null,
+        "undo_invoked": false
+      },
+      {
+        "blake3": "7b1c9b111b2a048314e4023d06bc7e3539bb0ee0328db43ebf3f8e1edd7e83a6",
+        "bytes": 65536,
+        "case": "guarded_source",
+        "new_id": "00430000001787F8",
+        "note_blake3": "57dd0498f704642acec58c9162e212b90d46dc127bedd686d365ce5422c81be2",
+        "source_id": "004300000017859C",
+        "source_preserved": true,
+        "verified": true,
+        "write_and_delete_blocked": true
+      },
+      {
+        "case": "post_copy_fault",
+        "mismatch_detected": true,
+        "published_file_still_present": true,
+        "same_size": true,
+        "stream": ":blink-note",
+        "writes_blocked_during_verify": true
+      },
+      {
+        "case": "post_copy_fault",
+        "mismatch_detected": true,
+        "published_file_still_present": true,
+        "same_size": true,
+        "stream": "default",
+        "writes_blocked_during_verify": true
+      },
+      {
+        "aborted": false,
+        "callbacks": [
+          "StartOperations",
+          "PreCopyItem",
+          "PostCopyItem",
+          "FinishOperations"
+        ],
+        "flags": "0x0090060c",
+        "operation": "CopyItem",
+        "perform_result": "0x00000000",
+        "performed": true,
+        "post_copy_result": "0x00000000",
+        "post_move_result": null,
+        "undo_invoked": false
+      },
+      {
+        "case": "rename_collision",
+        "existing_id": "00440000001787F8",
+        "existing_preserved": true,
+        "new_id": "00420000001787F9",
+        "new_name": "final - 복사본.bin",
+        "verified": true
+      }
+    ]
+  },
+  "protected_stage_no_undo": [
+    {
+      "aborted": false,
+      "callbacks": [
+        "StartOperations",
+        "PostMoveItem",
+        "failed",
+        "FinishOperations"
+      ],
+      "flags": "0x00900604",
+      "operation": "MoveItem",
+      "perform_result": "0x80270027",
+      "performed": true,
+      "post_copy_result": null,
+      "post_move_result": "0x80270027",
+      "undo_invoked": false
+    },
+    {
+      "case": "guarded_stage",
+      "rejected": "COPYENGINE_E_SHARING_VIOLATION_SRC",
+      "stage_preserved": true
+    }
+  ],
+  "targeted_tests": [
+    "verify::tests::detects_missing_extra_resized_and_changed_streams",
+    "transfer::tests::overwrite_checks_named_streams_from_consent_to_publication",
+    "win32::retained_tests::publication_preserves_ntfs_streams_readonly_and_file_times",
+    "transfer::tests::delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams",
+    "verify::tests::rejects_directory_ads_and_malformed_stream_names",
+    "verify::tests::detects_stream_added_during_verification",
+    "verify::tests::replacement_detects_first_added_stream_and_releases_handles_on_failure",
+    "verify::tests::empty_data_and_named_streams_are_verified_under_delete_guard",
+    "verify::tests::replacement_holds_named_streams_across_backup_rename",
+    "verify::tests::checks_last_partial_chunk_and_releases_handles_on_interrupt"
+  ]
+}

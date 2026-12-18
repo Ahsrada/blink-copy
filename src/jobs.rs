@@ -159,7 +159,7 @@ struct Job {
 }
 
 impl Job {
-    fn execute(&self, selection: &transfer::Selection) {
+    fn execute(&self, selection: &transfer::Selection, changed: impl FnMut(transfer::Change<'_>)) {
         {
             let mut state = self.state.lock().unwrap();
             if state.status.is_finished() {
@@ -179,6 +179,7 @@ impl Job {
                 self.retry.as_ref(),
                 Some(selection),
                 |conflict| self.ask(conflict),
+                changed,
             )
         }))
         .unwrap_or_else(|_| {
@@ -320,7 +321,10 @@ pub struct Queue {
 }
 
 impl Queue {
-    pub fn new() -> io::Result<Self> {
+    // Each job owns its observer, including the final flush on errors and cancellation.
+    pub fn new<C: FnMut(transfer::Change<'_>)>(
+        observer: impl Fn() -> C + Send + 'static,
+    ) -> io::Result<Self> {
         let (sender, pending) = mpsc::channel::<Arc<Job>>();
         let (prepared, receiver) = mpsc::channel::<(Arc<Job>, transfer::Selection)>();
         let closing = Arc::new(AtomicBool::new(false));
@@ -363,7 +367,7 @@ impl Queue {
                     if stopped.load(Acquire) {
                         break;
                     }
-                    job.execute(&selection);
+                    job.execute(&selection, observer());
                 }
             })?;
         Ok(Self {
@@ -535,6 +539,10 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(10);
 
+    fn test_queue() -> Queue {
+        Queue::new(|| |_: transfer::Change<'_>| {}).unwrap()
+    }
+
     #[test]
     fn speed_and_eta_count_only_active_time() {
         let mut meter = Meter::default();
@@ -623,7 +631,7 @@ mod tests {
     #[test]
     fn conflicts_are_serial_and_stale_replies_are_rejected() {
         let dir = Fixture::new();
-        let mut queue = Queue::new().unwrap();
+        let mut queue = test_queue();
         let first = queue.enqueue(dir.request(&["one", "two"]));
         let second = queue.enqueue(dir.request(&["one"]));
         let third = queue.enqueue(dir.request(&["new"]));
@@ -667,7 +675,7 @@ mod tests {
     #[test]
     fn failure_does_not_block_next_job_and_history_never_overwrites() {
         let dir = Fixture::new();
-        let mut queue = Queue::new().unwrap();
+        let mut queue = test_queue();
         let failed = queue.enqueue(dir.request(&["missing"]));
         let ok = queue.enqueue(dir.request(&["new"]));
         let failure = wait(&queue, failed, Status::Failed);
@@ -697,7 +705,7 @@ mod tests {
     fn queued_move_rejects_a_new_object_at_either_accepted_path() {
         for swap_dest in [false, true] {
             let dir = Fixture::new();
-            let mut queue = Queue::new().unwrap();
+            let mut queue = test_queue();
             let first = queue.enqueue(dir.request(&["one"]));
             wait(&queue, first, Status::Waiting);
             let mut request = dir.request(&["new"]);
@@ -739,7 +747,7 @@ mod tests {
             .unwrap();
         let mut req = dir.request(&["new", "last"]);
         req.operation = Operation::Move;
-        let mut queue = Queue::new().unwrap();
+        let mut queue = test_queue();
         let id = queue.enqueue(req);
         let first = wait(&queue, id, Status::Failed);
         assert!(first.retryable, "{first:?}");
@@ -767,7 +775,7 @@ mod tests {
             .share_mode(0)
             .open(tree.join("35"))
             .unwrap();
-        let mut queue = Queue::new().unwrap();
+        let mut queue = test_queue();
         let id = queue.enqueue(dir.request(&["tree"]));
         let error = wait(&queue, id, Status::Failed);
         assert!(error.retryable, "{error:?}");
@@ -796,7 +804,7 @@ mod tests {
                 .unwrap();
             let mut req = dir.request(&[input]);
             req.policy = Policy::Overwrite;
-            let mut queue = Queue::new().unwrap();
+            let mut queue = test_queue();
             let id = queue.enqueue(req);
             let first = wait(&queue, id, Status::Failed);
             assert!(first.retryable, "{first:?}");
@@ -812,7 +820,7 @@ mod tests {
     fn shutdown_joins_both_waiting_and_paused_workers_without_starting_pending_copies() {
         for paused in [false, true] {
             let dir = Fixture::new();
-            let mut queue = Queue::new().unwrap();
+            let mut queue = test_queue();
             let first = queue.enqueue(dir.request(&["one"]));
             wait(&queue, first, Status::Waiting);
             let next = queue.enqueue(dir.request(&["new"]));
