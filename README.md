@@ -60,6 +60,8 @@ Rust 버전과 구성 요소는 [rust-toolchain.toml](rust-toolchain.toml)에 �
 
 ## Saetta와 Blink Copy 비교
 
+[7개 방향의 최초 비교 결과](docs/benchmarks/matrix/README.md)에서 Blink 기준본과 Saetta의 복사 126건을 확인할 수 있습니다. [상세 표](docs/benchmarks/matrix/report.md)는 원본 준비와 검증, 복사, 대상 쓰기 완료 대기를 구분합니다. 이 자료의 단일 파일은 USB까지 모두 2 GiB였습니다.
+
 [USB 핸들 닫기와 동시 복사 수 분석](docs/benchmarks/copy-usb.md)과 [드라이브별 측정값 CSV](docs/benchmarks/copy-usb.csv)를 확인할 수 있습니다. 이전 [선행 읽기 해제](docs/benchmarks/copy-no-prefetch.md), [선행 읽기 사용](docs/benchmarks/copy-prefetch.md), [임시 파일 처리 개선](docs/benchmarks/copy-publish.md), [병렬 처리 측정](docs/benchmarks/copy-parallel.md), [순차 처리 기준](docs/benchmarks/copy-10000.md)도 보관합니다.
 
 기본 시험은 **HDD와 SSD에서만** 실행합니다. USB는 사용자가 요청하거나 USB 관련 문제를 재현할 때만 별도로 실행합니다. 소형 파일은 4 KiB 10,000개, 단일 대용량 파일은 D·E 사이에서 2 GiB, F가 포함된 모든 방향에서 750 MiB입니다. 프로그램별 3회씩 같은 원본으로 측정합니다. D·F에서는 Saetta, E에서는 Blink Copy가 1·3회차에 먼저 실행되며 두 번째 회차는 순서를 바꿉니다. 탐색기와 예열 복사는 제외합니다.
