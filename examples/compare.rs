@@ -1,20 +1,22 @@
 //! Run compare.exe [small|large] [--from-round N] after building the release binaries.
 mod common;
+#[path = "compare/runner.rs"]
+mod runner;
 use common::{
     Manifest, Result, SMALL_BYTES, SMALL_COUNT, SOURCE, check_dir, create_source, verify,
     verify_output,
 };
+use runner::{Engine, Tools};
 use std::{
     collections::BTreeMap,
     env,
     fs::{self, File},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Write},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
     },
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    path::Path,
     ptr::null_mut,
     thread::sleep,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -22,12 +24,6 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetDiskFreeSpaceExW,
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-enum Engine {
-    Saetta,
-    Blink,
-}
 
 #[derive(Clone, Copy)]
 struct Dataset {
@@ -86,74 +82,6 @@ impl Dataset {
     }
 }
 
-struct Tools {
-    saetta: PathBuf,
-    history: PathBuf,
-    blink: PathBuf,
-}
-
-impl Tools {
-    fn locate(target: &Path) -> Result<Self> {
-        let local = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?);
-        let tools = Self {
-            blink: target.join("release/blink-copy.exe"),
-            saetta: local.join("Microsoft/WindowsApps/Saetta.exe"),
-            history: local.join(
-                "Packages/WumingDev.SaettaFastFileCopy_k4ca12ffk73qa/LocalState/history.jsonl",
-            ),
-        };
-        for path in [&tools.blink, &tools.saetta, &tools.history] {
-            // The Saetta app execution alias is a Windows reparse point.
-            fs::symlink_metadata(path).map_err(|e| format!("{}  {e}", path.display()))?;
-        }
-        Ok(tools)
-    }
-}
-
-// The launch process may still be running after the copy. Match only a new
-// entry for the exact destination. Do not export any other history entries.
-fn wait_saetta(history: &Path, dest: &Path, data: Dataset, start: Instant) -> Result<(f64, f64)> {
-    let mut last_len = None;
-    while start.elapsed() < Duration::from_secs(3600) {
-        if let Ok(mut f) = File::open(history) {
-            let len = f.metadata()?.len();
-            if last_len != Some(len) {
-                // A small tail also handles rotation or rewriting the history file.
-                f.seek(SeekFrom::Start(len.saturating_sub(65536)))?;
-                let mut buffer = Vec::new();
-                f.read_to_end(&mut buffer)?;
-                let tail = String::from_utf8_lossy(&buffer);
-                for line in tail.lines().rev() {
-                    let Ok(job) = serde_json::from_str::<serde_json::Value>(line) else {
-                        continue;
-                    };
-                    if job["dst"].as_str().map(Path::new) != Some(dest) {
-                        continue;
-                    }
-                    let elapsed = start.elapsed().as_secs_f64();
-                    if job["r"] != 0
-                        || job["err"] != 0
-                        || job["files"] != data.count
-                        || job["bytes"] != data.bytes()
-                        || job["ver"] != false
-                        || job["item"] != SOURCE
-                        || job["k"] != 0
-                    {
-                        return Err(format!("Saetta result or settings mismatch: {job}").into());
-                    }
-                    return Ok((
-                        elapsed,
-                        job["secs"].as_f64().ok_or("missing Saetta seconds")?,
-                    ));
-                }
-                last_len = Some(len);
-            }
-        }
-        sleep(Duration::from_millis(10));
-    }
-    Err("No matching Saetta completion in 3600 s. Check history settings.".into())
-}
-
 // Never recursively delete a tree on a user's drive. Only the verified names
 // in our fresh directory may be removed, and unknown entries prevent rmdir.
 fn remove_verified(dir: &Path, expected: &Manifest) -> Result<()> {
@@ -185,37 +113,8 @@ fn run(
     check_dir(root)?;
     check_dir(&source)?;
     fs::create_dir(&dest)?;
-    let mut command = match engine {
-        Engine::Saetta => {
-            let mut cmd = Command::new(&tools.saetta);
-            cmd.arg("--copy").arg(&source).arg("--to").arg(&dest);
-            cmd
-        }
-        Engine::Blink => {
-            let mut cmd = Command::new(&tools.blink);
-            cmd.arg("copy").arg(&source).arg(&dest);
-            cmd
-        }
-    };
-    command.stdin(Stdio::null()).stdout(Stdio::null());
-    println!("  {engine:?} starting");
-    let start = Instant::now();
-    let mut child = command.spawn()?;
-    let (seconds, internal_s) = match engine {
-        Engine::Saetta => {
-            let (elapsed, internal) = wait_saetta(&tools.history, &dest, data, start)?;
-            (elapsed, Some(internal))
-        }
-        Engine::Blink => {
-            let status = child.wait()?;
-            let elapsed = start.elapsed().as_secs_f64();
-            if !status.success() {
-                return Err(format!("{engine:?} {status}").into());
-            }
-            (elapsed, None)
-        }
-    };
-    let copy_ms = seconds * 1000.;
+    let (copy_ms, internal_s) =
+        runner::execute(tools, engine, &source, &dest, data.count, data.bytes())?;
     check_dir(root)?;
     check_dir(&dest)?;
     let output = dest.join(SOURCE);
@@ -335,7 +234,7 @@ fn main() -> Result<()> {
     let (data, first) = options(env::args().skip(1))?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     check_dir(&target)?;
-    let tools = Tools::locate(&target)?;
+    let tools = Tools::locate(&target.join("release"))?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let csv = target.join(format!("compare-{}-{stamp}.csv", data.name));
     let mut log = File::create_new(&csv)?;
@@ -448,11 +347,15 @@ mod tests {
         unrelated["dst"] = "another run".into();
         unrelated["secs"] = 9.5.into();
         fs::write(&history, format!("{job}\n{unrelated}\n"))?;
-        let (_, internal) = wait_saetta(&history, &dest, LARGE, Instant::now())?;
+        let (_, internal) =
+            runner::wait_saetta(&history, &dest, LARGE.count, LARGE.bytes(), Instant::now())?;
         assert_eq!(internal, 4.5);
         job["bytes"] = (LARGE.bytes() - 1).into();
         fs::write(&history, job.to_string())?;
-        assert!(wait_saetta(&history, &dest, LARGE, Instant::now()).is_err());
+        assert!(
+            runner::wait_saetta(&history, &dest, LARGE.count, LARGE.bytes(), Instant::now())
+                .is_err()
+        );
         Ok(())
     }
 }
