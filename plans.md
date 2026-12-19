@@ -68,7 +68,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 [NTFS 볼륨 간 이동](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)은 USB로 확인했다. [설치 경로 전환 문제](docs/benchmarks/windows-11-014.md#설치-경로-전환-수정)는 수정했다. 키보드, 충돌, 취소와 탐색기 처리 주체는 [호스트 시험 스크립트](scripts/test-host.ps1)로 확인했다. 첫 검증을 진행한 PC는 Windows 11 Home이라 Sandbox가 없고 모니터가 하나다. `Routes`와 `Transfers`는 Sandbox를 지원하는 Windows 11 Pro 등에서 실행해야 한다.
 
 - [ ] **탐색기 동작**　위 `Routes` 결과를 아래 표와 비교한다. 파일 결과와 처리 주체를 함께 판정한다. 실패하면 [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 참고한다.
-- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 코드 점검 뒤 빌드는 exFAT에서만 확인했으므로 NTFS USB에서도 한 번 실행한다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
+- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 코드 점검 뒤 빌드는 exFAT와 NTFS USB에서 통과했다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
 - [ ] **일반 사용자와 화면**　[GUI 진단](docs/development.md#배포본과-창-진단) 후 사용자에게 일반 권한의 탐색기에서 붙여넣기·왼쪽 드래그·연동 해제, 배율이 다른 모니터 사이의 창 이동, 키보드만으로 설정·충돌·일시정지·취소를 확인할 절차를 전달한다. 실제 결과를 받아 판정한다. 사용자 시험에서는 전용 사본을 사용하고 시작 전 설정으로 복원한다. Sandbox의 등록 방식과 실제 사용자 결과를 구분한다.
 
 | 탐색기에서 확인할 조건 | 기대 결과 |
