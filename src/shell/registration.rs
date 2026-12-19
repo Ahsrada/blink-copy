@@ -57,6 +57,10 @@ pub(crate) fn current_keys(exe: &Path) -> io::Result<[Key; 4]> {
     }
 }
 
+pub(crate) fn handler_path(kind: &str) -> String {
+    format!(r"Software\Classes\{kind}\shellex\DragDropHandlers\Ahsrada.BlinkCopy")
+}
+
 fn keys_for(exe: &Path, id: u64) -> io::Result<[Key; 4]> {
     let owner = exe.to_str().filter(|_| is_app(exe)).ok_or_else(|| {
         io::Error::new(
@@ -67,7 +71,7 @@ fn keys_for(exe: &Path, id: u64) -> io::Result<[Key; 4]> {
     let clsid = clsid(id);
     let class = format!(r"Software\Classes\CLSID\{clsid}");
     let handler = |kind: &str| Key {
-        path: format!(r"Software\Classes\{kind}\shellex\DragDropHandlers\Ahsrada.BlinkCopy"),
+        path: handler_path(kind),
         children: 0,
         values: vec![("", clsid.clone()), ("BlinkCopy.Owner", owner.into())],
     };

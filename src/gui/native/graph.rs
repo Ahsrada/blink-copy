@@ -235,7 +235,7 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
         }
     }
     for i in 0..last {
-        stroke(pixels, width, point(i), point(i + 1), scale, ink);
+        stroke(pixels, width, point(i), point(i + 1), 0.5, ink);
     }
     let end = point(last);
     if position < 1000 {

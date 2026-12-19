@@ -121,6 +121,8 @@ controls! {
     Save: Button = "설정 저장",
     Graph: Graphic = "",
     DurationLabel: Text = "",
+    Version: Label = "",
+    Update: Button = "버전 확인",
 }
 
 impl Id {
@@ -617,6 +619,18 @@ impl Window {
         ui.apply_theme();
         ui.update_dpi()?;
         unsafe {
+            if SetWindowPos(
+                ui.handle(Id::Update),
+                ui.handle(Id::DefaultCopy),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
             let menu = GetSystemMenu(progress, 0);
             if menu.is_null()
                 || AppendMenuW(menu, MF_SEPARATOR, 0, null()) == 0
@@ -986,7 +1000,13 @@ impl view::Frame for Window {
         let c = &mut self.children[id as usize];
         if c.enabled != enable {
             unsafe {
+                if id == Id::Update && !enable && GetFocus() == c.hwnd {
+                    SetFocus(self.hwnd);
+                }
                 EnableWindow(c.hwnd, enable.into());
+                if id == Id::Update && enable && GetFocus() == self.hwnd {
+                    SetFocus(c.hwnd);
+                }
             }
             c.enabled = enable;
         }
@@ -995,8 +1015,6 @@ impl view::Frame for Window {
         if self.caption != text {
             unsafe {
                 SetWindowTextW(self.hwnd, wide(text).as_ptr());
-                // New and Settings have identical sizes but different fields
-                // and separators. Their old background must also be cleared.
                 if self.hwnd == self.main {
                     InvalidateRect(self.main, null(), 1);
                 }

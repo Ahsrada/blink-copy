@@ -24,7 +24,7 @@ param(
     [string]$SafetyProbePath,
     [string]$CloudProbePath,
     [string]$ShellProbePath,
-    [ValidateSet('All','Routes','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite = 'All',
+    [ValidateSet('All','Routes','Recovery','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite = 'All',
     [ValidateRange(30,3600)][int]$TimeoutSeconds = 300,
     [switch]$RequireAll,
     [switch]$PrepareOnly
@@ -57,7 +57,7 @@ if (!$BuildDir) {
     Push-Location -LiteralPath $project
     try {
         $BuildDir = Join-Path $target 'candidate\release'
-        if (!$ProbePath -and $Suite -in 'All','Routes','Transfers') {
+        if (!$ProbePath -and $Suite -in 'All','Routes','Recovery','Transfers') {
             & .\rust.cmd cargo build --frozen --release --target-dir target\candidate --features desktop --example undo_probe
             if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Explorer history probe' }
         }
@@ -100,7 +100,7 @@ if ($Suite -notin 'Links','Cloud') {
     $scripts += 'explorer.ps1'
     $artifacts['blink_copy_shell.dll'] = Get-OrdinaryFile (Join-Path $BuildDir 'blink_copy_shell.dll')
 }
-if ($Suite -in 'All','Routes','Transfers') {
+if ($Suite -in 'All','Routes','Recovery','Transfers') {
     if (!$ProbePath) { $ProbePath = Join-Path $BuildDir 'examples\undo_probe.exe' }
     $artifacts['undo_probe.exe'] = Get-OrdinaryFile $ProbePath
 }
@@ -113,7 +113,8 @@ if ($Suite -in 'All','Cloud') {
         $artifacts['shell_probe.exe'] = Get-OrdinaryFile $ShellProbePath
     } elseif ($Suite -eq 'Cloud') { throw 'Specify -CloudProbePath and -ShellProbePath with -BuildDir' }
 }
-if ($Suite -in 'All','Routes') { $scripts += 'routes.ps1' }
+if ($Suite -in 'All','Routes','Recovery') { $scripts += 'routes.ps1' }
+if ($Suite -in 'All','Recovery') { $scripts += 'recovery.ps1' }
 if ($Suite -in 'All','Routes','Conflicts','Transfers') { $scripts += 'conflicts.ps1' }
 if ($Suite -in 'All','Transfers') { $scripts += 'extra-transfers.ps1' }
 if ($Suite -in 'All','Links') { $scripts += 'link-checks.ps1' }
@@ -188,7 +189,7 @@ try {
         }
     } until ([IO.File]::Exists($statusPath))
     $status = [IO.File]::ReadAllText((Get-OrdinaryFile $statusPath)).Trim()
-    if (!$child.WaitForExit(65000)) { throw 'The test finished but Windows Sandbox did not exit.' }
+    if (!$child.WaitForExit(120000)) { throw 'The test finished but Windows Sandbox did not exit.' }
 } finally {
     $child.Dispose()
     if ([IO.File]::Exists($logPath)) { Get-Content -LiteralPath (Get-OrdinaryFile $logPath) -Encoding UTF8 }

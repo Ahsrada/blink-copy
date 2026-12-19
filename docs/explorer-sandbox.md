@@ -10,6 +10,7 @@
 |---|---|
 | `-PrepareOnly` | 빌드, PowerShell 구문과 WSB 구성 확인, 입력 파일 준비까지만 실행 |
 | `-Suite Routes` | 붙여넣기, 왼쪽 드래그, 다중 파일·폴더, 이름 충돌, 설정 해제와 재등록, 설치 경로 변경 |
+| `-Suite Recovery` | 연동을 켜고 설치 폴더를 이동하거나 삭제한 뒤 Windows 복사·실행 취소, 기존 등록 정리와 재등록 확인 |
 | `-Suite Conflicts` | 실제 Ctrl+V로 이름 충돌 3건과 일반 파일 2건을 한 작업으로 처리하고 취소도 시험 |
 | `-Suite Transfers` | 서로 다른 볼륨 사이의 Ctrl+X·V, Shift 드래그, 충돌 대기 중 이동 취소 |
 | `-Suite Cloud` | 게스트의 임시 Cloud Files 공급자로 온라인 전용 파일, 다운로드 후 재복사, 셸 선택과 이동 위임, 실패·취소 검사 |
@@ -33,7 +34,7 @@
 
 ## Windows 11에서 실패를 분류하는 순서
 
-1. **시작과 종료**　[실행기](../scripts/test-explorer.ps1)는 `System32\WindowsSandbox.exe`를 시작한다. 첫 로그 대기 90초와 결과 기록 뒤 프로세스 종료 대기 65초는 `-TimeoutSeconds`와 별개다. 로그가 없으면 Sandbox 가용성, 게스트 시작과 실행 ID부터 확인한다. `END PASS` 후 실행기가 실패하면 게스트 결과와 종료 오류를 각각 적는다. 이전 세션을 임의로 종료하지 않는다.
+1. **시작과 종료**　[실행기](../scripts/test-explorer.ps1)는 `System32\WindowsSandbox.exe`를 시작한다. 첫 로그 대기 90초와 결과 기록 뒤 프로세스 종료 대기 120초는 `-TimeoutSeconds`와 별개다. 로그가 없으면 Sandbox 가용성, 게스트 시작과 실행 ID부터 확인한다. `END PASS` 후 실행기가 실패하면 게스트 결과와 종료 오류를 각각 적는다. 이전 세션을 임의로 종료하지 않는다.
 2. **격리와 선택**　게스트는 `WDAGUtilityAccount`, 프로필, `C:\BlinkTools`와 실행 ID를 확인한다. 이 검사를 우회하지 않는다. [입력 도구](../scripts/sandbox/explorer.ps1)가 예상한 폴더와 창 핸들, 선택 항목, 포커스를 찾았는지 먼저 본다. Windows 11 탭에서 다른 창을 선택했다면 입력 도구의 재현 조건부터 기록한다.
 3. **처리 주체**　`-Suite Routes`로 한정해 EXE 실행 수, 등록 경로와 파일 결과를 대조한다. [기본 명령 ID 1·2](explorer-integration.md#기본-복사와-이동-전환)는 Windows 10 관찰값이다. 알 수 없는 명령을 기본 복사로 간주하지 않는다. `-Suite Large`는 Windows에 위임해도 파일 대조가 통과할 수 있으므로 `route=`와 `Blink launches=`를 함께 남긴다.
 4. **환경별 생략**　`-Suite Transfers`에서 별도 볼륨이 준비되지 않거나 Cloud Files 필터를 사용할 수 없으면 해당 로그와 조건을 남긴다. 게스트에서의 등록과 공급자 시험만으로 일반 사용자 권한의 Windows 11 연동 또는 실계정 동기화 확인을 완료 처리하지 않는다.
@@ -43,6 +44,24 @@
 ```powershell
 .\scripts\test-explorer.ps1 -Suite Routes -RequireAll -TimeoutSeconds 480
 ```
+
+## 0.1.7 연동 정보 복구
+
+2026-12-19 Windows 10 Sandbox에서 `.\scripts\test-explorer.ps1 -Suite Recovery -RequireAll -TimeoutSeconds 260`으로 확인했다. 탐색기는 `10.0.19041.6159`였다. [최종 게스트 기록](benchmarks/explorer-sandbox-017.txt)에는 실행 파일과 DLL의 SHA-256, 전송별 실행 횟수, 실행 취소 결과가 있다.
+
+[복구 시험](../scripts/sandbox/recovery.ps1)은 등록한 네 키를 남긴 상태에서 아래 세 조건을 각각 확인한다. 같은 볼륨에서 복사를 지정하기 위해 왼쪽 드래그 시 Ctrl을 누른다.
+
+| 상황 | Ctrl+V | Ctrl+왼쪽 드래그 | Blink Copy 실행 | Ctrl+Z |
+|---|---|---|---|---|
+| Blink Copy로 한 번 복사한 뒤 설치 폴더 이동 | Windows | Windows | 각 0회 | 두 복사 모두 취소 |
+| 등록 직후 설치 폴더 이동 | Windows | Windows | 각 0회 | 두 복사 모두 취소 |
+| 등록 직후 설치 폴더 삭제 | Windows | Windows | 각 0회 | 두 복사 모두 취소 |
+
+각 복사 후 원본과 사본 내용을 확인했다. Ctrl+Z로 방금 만든 사본만 없어지고 기존 이동 기록이 유지됐다. 첫 조건에서는 폴더 이동에 성공했다. 복사 후 점검 시 DLL은 이미 모듈 목록에 없었다. DLL이 잠겨 EXE만 옮기는 대체 조건은 실행되지 않았다.
+
+옮긴 폴더에서 앱을 열자 이전 사용자 등록 네 키가 사라졌고 새 위치의 연동은 꺼져 있었다. 삭제 후에는 다른 위치에서 `default-copy enable`을 실행해 이전 클래스를 지우고 새 경로로 등록했다. 정상 설치와 값이 추가된 등록은 보호했다. 재등록 후 붙여넣기는 Blink Copy가 한 번 처리했다.
+
+게스트 탐색기의 권한 특성 때문에 시험 중에만 등록 네 키를 게스트 HKLM에도 복제했다. 자동 정리와 재등록은 이 복제본을 제거하고 HKCU만 남긴 상태에서 확인했다. 첫 실행은 게스트가 `END PASS`를 기록한 뒤 종료 대기 65초를 넘겼다. 자체 종료를 확인하고 대기 한도를 120초로 늘려 다시 실행했다. 최종 시험은 게스트와 실행기 모두 `PASS`로 종료됐다. Windows 11 호스트에서의 복구는 아직 확인하지 않았다.
 
 ## 0.1.4 OneDrive 시험
 

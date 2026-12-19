@@ -1,7 +1,7 @@
 # Entrypoint for test-explorer.ps1. All data and registrations are disposable.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
-    [Parameter(Mandatory)][ValidateSet('All','Routes','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('All','Routes','Recovery','Transfers','Links','Conflicts','Large','Cloud')][string]$Suite,
     [Parameter(Mandatory)][ValidateRange(30,3600)][int]$TimeoutSeconds,
     [switch]$Watchdog
 )
@@ -18,7 +18,8 @@ function Assert-TestGuest {
 function Assert-GuestPaths([string]$Exe, [string]$WorkRoot) {
     Assert-TestGuest
     if ($WorkRoot -ne "$env:USERPROFILE\BlinkFixtures" -or
-        $Exe -notin "$env:USERPROFILE\BlinkRoute\blink-copy.exe","$env:USERPROFILE\BlinkUpgrade\blink-copy.exe") {
+        $Exe -notin "$env:USERPROFILE\BlinkRoute\blink-copy.exe","$env:USERPROFILE\BlinkUpgrade\blink-copy.exe",
+            "$env:USERPROFILE\BlinkRecovery\blink-copy.exe","$env:USERPROFILE\BlinkMoved\blink-copy.exe") {
         throw 'Expected local test fixtures and executable in the guest profile.'
     }
     foreach ($path in $env:USERPROFILE, $WorkRoot, (Split-Path -Parent $Exe), $Exe) {
@@ -65,8 +66,8 @@ function Set-GuestRegistration([bool]$Enabled) {
 
 # WDAG can run elevated Explorer, which ignores per-user COM activation.
 # Mirror only the four verified keys in this disposable guest.
-function Set-GuestMirror([bool]$Enabled) {
-    Assert-GuestPaths $exe $guestData
+function Set-GuestMirror([bool]$Enabled, [string]$InstalledExe = $exe) {
+    Assert-GuestPaths $InstalledExe $guestData
     $machine = [Microsoft.Win32.Registry]::LocalMachine
     Assert-Registration $machine (!$Enabled)
     if ($Enabled) {
@@ -88,16 +89,18 @@ function Set-GuestMirror([bool]$Enabled) {
     Write-ProbeLog "Guest-only HKLM mirror enabled=$Enabled"
 }
 
-function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade')][string]$Folder) {
+function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade','BlinkRecovery','BlinkMoved')][string]$Folder, [switch]$Existing) {
     $script:product = Join-Path $env:USERPROFILE $Folder
     $script:exe = Join-Path $product 'blink-copy.exe'
     $script:dll = Join-Path $product 'blink_copy_shell.dll'
-    [void](New-Item -ItemType Directory -Path $product)
-    $files = @($exe)
-    if ($Suite -notin 'Links','Cloud') { $files += $dll }
-    foreach ($path in $files) {
-        [IO.File]::Copy((Join-Path $PSScriptRoot (Split-Path -Leaf $path)), $path)
-        Write-ProbeLog "$path SHA256=$((Get-FileHash -LiteralPath $path).Hash)"
+    if (!$Existing) {
+        [void](New-Item -ItemType Directory -Path $product)
+        $files = @($exe)
+        if ($Suite -notin 'Links','Cloud') { $files += $dll }
+        foreach ($path in $files) {
+            [IO.File]::Copy((Join-Path $PSScriptRoot (Split-Path -Leaf $path)), $path)
+            Write-ProbeLog "$path SHA256=$((Get-FileHash -LiteralPath $path).Hash)"
+        }
     }
     Assert-GuestPaths $exe $guestData
     if ($Suite -in 'Links','Cloud') { return }
@@ -117,7 +120,7 @@ function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade')][string]$F
             '' = $clsid; 'BlinkCopy.Owner' = $exe
         }
     }
-    Assert-Registration ([Microsoft.Win32.Registry]::CurrentUser) $false
+    if (!$Existing) { Assert-Registration ([Microsoft.Win32.Registry]::CurrentUser) $false }
 }
 
 function Complete-GuestRun([string]$Result) {
@@ -195,8 +198,11 @@ try {
         Set-GuestRegistration $true
         Set-GuestMirror $true
     }
-    if ($Suite -in 'All','Routes') {
+    if ($Suite -in 'All','Routes','Recovery') {
         . "$PSScriptRoot\routes.ps1"
+    }
+    if ($Suite -in 'All','Recovery') { . "$PSScriptRoot\recovery.ps1" }
+    if ($Suite -in 'All','Routes') {
         foreach ($gesture in 'Paste','Drag') {
             foreach ($action in 'Copy','Move') { Invoke-RouteTest $gesture $action }
         }

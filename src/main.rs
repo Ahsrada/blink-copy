@@ -11,6 +11,7 @@ mod shell;
 mod shell_input;
 mod storage;
 mod transfer;
+mod update;
 mod verify;
 mod win32;
 
@@ -280,8 +281,17 @@ fn run(args: &[std::ffi::OsString]) -> io::Result<()> {
 fn main() -> ExitCode {
     cloud::expose_placeholders();
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.is_empty() || args[0] == "gui" {
-        return match desktop(args.get(1..).unwrap_or_default()) {
+    let startup = update::startup(&args);
+    if matches!(startup, Ok(false)) {
+        return ExitCode::SUCCESS;
+    }
+    if args.is_empty() || args[0] == "gui" || update::interactive(&args) {
+        let gui_args = if update::interactive(&args) {
+            &[][..]
+        } else {
+            args.get(1..).unwrap_or_default()
+        };
+        return match startup.and_then(|_| desktop(gui_args)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -301,7 +311,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    match run(&args) {
+    match startup.and_then(|_| run(&args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(

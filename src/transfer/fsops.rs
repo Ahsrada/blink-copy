@@ -38,7 +38,7 @@ pub(super) fn for_rename(path: &Path, expected: &FileId, directory: bool) -> io:
 }
 
 // Never bypass read-only protection on a user file, even during backup cleanup.
-pub(super) fn delete_verified(file: &File) -> io::Result<()> {
+pub(crate) fn delete_verified(file: &File) -> io::Result<()> {
     #[cfg(test)]
     if tests::deny_cleanup() {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -108,7 +108,7 @@ fn rename(file: &File, target: &Path) -> io::Result<FileId> {
     )))
 }
 
-pub(super) fn check_replacement(old: &File) -> io::Result<()> {
+pub(crate) fn check_replacement(old: &File) -> io::Result<()> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file remains open and info is writable for the whole call.
     if unsafe { GetFileInformationByHandle(old.as_raw_handle(), &mut info) } == 0 {

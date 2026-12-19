@@ -274,7 +274,7 @@ pub(super) fn default_copy_status(
     ui.text(ShellState, note);
 }
 
-pub(super) fn settings(ui: &mut impl Frame) -> io::Result<()> {
+pub(super) fn settings(ui: &mut impl Frame, updater: &updater::Updater) -> io::Result<()> {
     ui.caption("설정  ·  Blink Copy");
     ui.text(Heading, "설정");
     ui.place(Verify, 22, 67, 476, 28);
@@ -286,9 +286,15 @@ pub(super) fn settings(ui: &mut impl Frame) -> io::Result<()> {
     ui.place(ShellNote, 22, 247, 476, 21);
     ui.place(ShellState, 22, 268, 476, 21);
     ui.place(UndoNote, 22, 289, 476, 21);
-    ui.place(Back, 22, 334, 106, 36);
-    ui.place(Save, 370, 332, 128, 40);
-    ui.end(394)
+    let (version, button, enabled) = updater.display();
+    ui.text(Version, &version);
+    ui.text(Update, button);
+    ui.enable(Update, enabled);
+    ui.place(Version, 22, 329, 338, 34);
+    ui.place(Update, 370, 329, 128, 34);
+    ui.place(Back, 22, 390, 106, 36);
+    ui.place(Save, 370, 388, 128, 40);
+    ui.end(450)
 }
 
 fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict, y: i32) -> io::Result<()> {

@@ -16,7 +16,7 @@ function Invoke-RouteTest(
     [ValidateSet('Paste','Drag')][string]$Gesture,
     [ValidateSet('Copy','Move')][string]$Action,
     [switch]$Batch,
-    [ValidateSet('Disabled','MissingOwner','SourceJunction','TargetJunction')][string]$Fallback
+    [ValidateSet('Disabled','MissingOwner','SourceJunction','TargetJunction','Moved','Deleted','Loaded')][string]$Fallback
 ) {
     $caseName = "same-volume $Gesture $Action batch=$Batch fallback=[$Fallback]"
     Write-ProbeLog "Starting $caseName"

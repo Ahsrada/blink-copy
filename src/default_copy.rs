@@ -1,6 +1,7 @@
 //! Per-user registration of our Explorer drop handler. The registry is the
 //! source of truth, independent of the optional static context menu commands.
 mod direct;
+mod recovery;
 
 use crate::{
     copy,
@@ -40,24 +41,49 @@ pub(crate) fn available() -> bool {
 
 // Missing files must not prevent unregistering an existing owned entry.
 pub(crate) fn enabled() -> io::Result<bool> {
-    let exe = env::current_exe()?;
-    if !is_app(&exe) {
+    enabled_at(&env::current_exe()?)
+}
+
+pub(crate) fn enabled_at(exe: &Path) -> io::Result<bool> {
+    if !is_app(exe) {
         return Ok(false);
     }
-    let keys = current_keys(&exe)?;
+    let keys = current_keys(exe)?;
     direct::if_unsupported(
         registry::Transaction::begin().and_then(|tx| registered(&tx, &keys)),
         || registered(&direct::Current, &keys),
     )
 }
 
+pub(crate) fn recover() -> io::Result<()> {
+    let Some(owner) = recovery::owner()? else {
+        return Ok(());
+    };
+    let keys = current_keys(&owner)?;
+    if registered(&direct::Current, &keys)? && recovery::missing(&owner) {
+        change(&keys, false)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn set_enabled(enabled: bool) -> io::Result<()> {
     let exe = env::current_exe()?;
-    let keys = current_keys(&exe)?;
     let _library = enabled.then(|| library(&exe)).transpose()?;
+    if enabled {
+        recover()?;
+    }
+    change(&current_keys(&exe)?, enabled)
+}
+
+pub(crate) fn update_registration(exe: &Path, enabled: bool) -> io::Result<()> {
+    let _library = enabled.then(|| library(exe)).transpose()?;
+    change(&current_keys(exe)?, enabled)
+}
+
+fn change(keys: &[Key; 4], enabled: bool) -> io::Result<()> {
     let changed = direct::if_unsupported(
-        registry::Transaction::begin().and_then(|tx| apply(tx, &keys, enabled)),
-        || direct::change(&mut direct::Current, &keys, enabled),
+        registry::Transaction::begin().and_then(|tx| apply(tx, keys, enabled)),
+        || direct::change(&mut direct::Current, keys, enabled),
     )?;
     if changed {
         registry::notify();

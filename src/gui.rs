@@ -4,6 +4,7 @@ mod changes;
 mod dialogs;
 mod history;
 mod native;
+mod updater;
 mod view;
 
 use crate::{
@@ -49,6 +50,7 @@ enum Page {
 struct App {
     ui: Window,
     queue: Queue,
+    updater: updater::Updater,
     history: history::History,
     page: Page,
     previous: Page,
@@ -77,6 +79,12 @@ pub(crate) fn confirm_move(request: &Request) -> bool {
     confirm(null_mut(), &view::move_prompt(request))
 }
 
+pub(crate) fn update_probe() -> io::Result<()> {
+    native::set_dpi_awareness();
+    let settings = crate::preferences::load()?;
+    Window::new(settings.theme).map(drop)
+}
+
 fn form_operation(selection: usize, cut: Option<&[u16]>, input: &[u16]) -> io::Result<Op> {
     match selection {
         0 => Ok(Op::Copy),
@@ -103,6 +111,9 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
     })?;
     let verify = settings.verify || initial.as_ref().is_some_and(|r| r.verify);
     let standalone = initial.is_none();
+    if standalone {
+        let _ = crate::default_copy::recover();
+    }
     let mut history = history::History::default();
     let selected = if let Some(mut request) = initial {
         request.verify = verify;
@@ -146,6 +157,7 @@ pub(crate) fn run(initial: Option<Request>) -> io::Result<()> {
     let mut app = App {
         ui,
         queue,
+        updater: updater::Updater::default(),
         history,
         selected,
         standalone,
@@ -262,6 +274,7 @@ impl App {
                 self.queue.cancel(s.id);
             }
         }
+        self.updater.leave();
         self.closing = Some(
             jobs.iter()
                 .filter(|s| !s.status.is_finished())
@@ -271,6 +284,9 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
+        if self.page == Page::Settings {
+            self.updater.leave();
+        }
         self.standalone = true;
         self.completed_at = None;
         self.page = page;
@@ -426,10 +442,19 @@ impl App {
             }
             Settings if self.page != Page::Settings => {
                 self.previous = self.page;
+                let _ = crate::default_copy::recover();
                 self.sync_default_copy();
                 self.go(Page::Settings);
             }
             Back if self.page == Page::Settings => self.go(self.previous),
+            Update if self.page == Page::Settings => {
+                let busy = self
+                    .queue
+                    .snapshots()
+                    .iter()
+                    .any(|s| !s.status.is_finished());
+                self.updater.click(busy)?;
+            }
             Theme => self.ui.apply_theme(),
             Save if self.page == Page::Settings => {
                 crate::preferences::save(crate::preferences::Settings {
@@ -544,8 +569,15 @@ impl App {
     // Refresh at most once per timer tick or user command, never per file.
     fn refresh(&mut self) -> io::Result<bool> {
         let snapshots = self.queue.snapshots();
+        let busy = snapshots.iter().any(|s| !s.status.is_finished());
+        match self.updater.poll(busy) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => notice(self.ui.hwnd, &e.to_string(), true),
+        }
         if let Some(pending) = &self.closing
-            && snapshots.iter().all(|s| s.status.is_finished())
+            && !busy
+            && !self.updater.working()
         {
             // If cancelling exposed a cleanup error, leave the paths and cause
             // on screen instead of silently dismissing the failed operation.
@@ -566,8 +598,7 @@ impl App {
         {
             return Ok(true);
         }
-        self.polling =
-            self.completed_at.is_some() || snapshots.iter().any(|s| !s.status.is_finished());
+        self.polling = self.completed_at.is_some() || busy || self.updater.working();
         self.history.update(&snapshots, self.selected);
         self.ui.activate(self.page == Page::Jobs);
         if unsafe { IsIconic(self.ui.hwnd) } != 0 {
@@ -583,7 +614,7 @@ impl App {
             snapshots.iter().any(|s| s.conflict.is_some()),
         );
         match (self.page, selected) {
-            (Page::Settings, _) => view::settings(&mut self.ui)?,
+            (Page::Settings, _) => view::settings(&mut self.ui, &self.updater)?,
             (Page::Jobs, Some(s)) => {
                 if snapshots.len() > 1 && !self.ui.open_combo(Id::Selector) {
                     let index = (s.id - 1) as usize;

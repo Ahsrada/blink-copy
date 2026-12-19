@@ -4,6 +4,14 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.1.7 수동 업데이트와 탐색기 연동 복구
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7) · [업데이트 절차](update.md) · [업데이트 시험](benchmarks/update-sandbox-017.txt) · [연동 복구 시험](explorer-sandbox.md#017-연동-정보-복구)
+
+설정의 **버전 확인**을 눌러 최신 정식 버전을 조회하고 **업데이트**를 눌러 기존 폴더에 설치한다. GitHub의 ZIP 파일명, 크기, SHA-256을 확인한다. 0.1.6 이하에서 처음 업데이트할 때는 새 ZIP을 직접 설치한다. 설치 위치를 옮겼을 때 이전 등록이 남아 있으면 앱을 직접 실행해 정리할 수 있다. 진행 그래프의 속도선은 1px로 조정했다.
+
+Windows 10 Sandbox에서 0.1.7 배포 ZIP으로 변조 거부, 취소와 재시도, 잠긴 DLL 보호, 교체 실패와 강제 종료 후 복구, 연동 유지와 재시작을 확인했다. 시작 버전은 로컬 응답을 사용하는 시험 빌드다. 설치 위치 이동·삭제 후 탐색기 기본 동작은 앞선 개발 빌드로 별도 확인했다. ZIP의 파일 16개를 원본과 대조했다. Windows 11은 이번 시험에 포함하지 않았다.
+
 ## 0.1.6 덮어쓰기 보호와 소형 파일 전송 개선
 
 [배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.6) · [보호 절차와 한계](transfer.md) · [벤치마크와 재현 방법](benchmarks/verified-016.md)

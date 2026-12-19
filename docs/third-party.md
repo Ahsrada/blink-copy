@@ -1,6 +1,6 @@
 # Blink Copy 제3자 소프트웨어 고지
 
-Blink Copy 0.1.6의 Windows x64 실행 파일에 사용하는 구성 요소와 원문 고지입니다. 대상은 `x86_64-pc-windows-gnu`이며 기본 빌드와 `desktop` 빌드를 모두 포함합니다. Blink Copy 자체 코드의 라이선스는 저작권자가 별도로 정합니다.
+Blink Copy 0.1.7의 Windows x64 실행 파일에 사용하는 구성 요소와 원문 고지입니다. 대상은 `x86_64-pc-windows-gnu`이며 기본 빌드와 `desktop` 빌드를 모두 포함합니다. Blink Copy 자체 코드의 라이선스는 저작권자가 별도로 정합니다.
 
 ## Windows API
 
@@ -11,6 +11,15 @@ Blink Copy 0.1.6의 Windows x64 실행 파일에 사용하는 구성 요소와 �
 | [windows-sys](https://crates.io/crates/windows-sys/0.60.2) | 0.60.2 | 파일 시스템, 클립보드, 셸, 창과 컨트롤 등 Windows API의 함수·자료형·상수 선언 |
 | [windows-targets](https://crates.io/crates/windows-targets/0.53.5) | 0.53.5 | 대상 플랫폼에 맞는 Windows 가져오기 라이브러리 선택 |
 | [windows_x86_64_gnu](https://crates.io/crates/windows_x86_64_gnu/0.53.1) | 0.53.1 | Windows x64 GNU용 가져오기 라이브러리 제공 |
+
+## 수동 업데이트
+
+다음 패키지에 적용한 [MIT 라이선스와 저작권 고지](licenses/rust-dependencies.txt)는 `Cargo.lock`에 기록된 각 배포본에서 가져왔습니다.
+
+| 용도 | 패키지와 버전 |
+|---|---|
+| GitHub 릴리스 정보 읽기 | [serde_json 1.0.157](https://crates.io/crates/serde_json/1.0.157), [serde_core 1.0.230](https://crates.io/crates/serde_core/1.0.230), [itoa 1.0.19](https://crates.io/crates/itoa/1.0.19), [memchr 2.8.4](https://crates.io/crates/memchr/2.8.4), [zmij 1.0.23](https://crates.io/crates/zmij/1.0.23) |
+| ZIP 구조 확인과 압축 해제 | [rawzip 0.5.3](https://crates.io/crates/rawzip/0.5.3), [miniz_oxide 0.8.9](https://crates.io/crates/miniz_oxide/0.8.9), [adler2 2.0.1](https://crates.io/crates/adler2/2.0.1) |
 
 ## 표준 라이브러리와 런타임
 
@@ -24,7 +33,7 @@ Rust 표준 라이브러리의 기본 저작권자 표기는 [The Rust Project D
 
 ## 확인 기준
 
-패키지 버전은 `Cargo.lock`과 아래 명령의 결과를 대조했습니다. 예제와 검증 도구에서만 사용하는 `blake3`와 `serde_json`은 배포용 Cargo 의존성에서 제외했습니다.
+패키지 버전은 `Cargo.lock`과 아래 명령의 결과를 대조했습니다. 예제와 검증 도구에서만 사용하는 `blake3`는 배포용 Cargo 의존성에서 제외했습니다.
 
 ```powershell
 .\rust.cmd cargo tree --frozen -e normal --target x86_64-pc-windows-gnu

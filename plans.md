@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**0.1.6은 덮어쓰기 안정성과 소형 파일 검증 복사·이동 성능을 개선한다.** 공개 평가판은 [0.1.6](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.6)이다. 현재 상태와 우선순위는 이 파일에서 관리한다.
+**0.1.7에서 수동 업데이트, 이전 설치의 탐색기 연동 정보 자동 정리와 그래프 속도선 1px 변경을 구현했다.** 공개 평가판은 [0.1.7](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)이다. 현재 상태와 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -58,6 +58,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.4 | OneDrive 원본 복사, 이미 내려받은 파일 재사용, 다운로드와 복사 진행률 분리, 본문·추가 스트림 필수 검증 | [시험 공급자 결과](docs/explorer-sandbox.md#014-onedrive-시험) · [실행 로그](docs/benchmarks/explorer-sandbox-014.txt) |
 | 0.1.5 | exFAT 검증 복사와 이동, 읽기 전용 항목의 볼륨 간 이동, 폴더 안의 링크 건너뛰기, 이동 시간 단축, 설치 경로 전환 수정 | [검증 기록](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선) · [Windows 11 시험](docs/benchmarks/windows-11-014.md) |
 | 0.1.6 | 복사 기반 덮어쓰기에서 쓰기·검증 완료까지 백업 보존, 소형 파일 검증 복사와 볼륨 간 이동의 복사 단계 병렬화 | [검증 기록](docs/release.md#016-덮어쓰기-보호와-소형-파일-전송-개선) · [작업자 수와 버전별 측정](docs/benchmarks/verified-016.md) |
+| 0.1.7 | [설정에서 수동 업데이트](docs/update.md), 이동·삭제된 설치의 탐색기 연동 정보 자동 정리, 그래프 속도선 1px | [동작과 보호 조건](docs/explorer-integration.md#017-연동-정보-자동-복구) · [Sandbox 시험](docs/explorer-sandbox.md#017-연동-정보-복구) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
@@ -84,7 +85,8 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 ### 2순위 · 실제 사용 환경과 후속 개선
 
 - [ ] **OneDrive**　허용된 개인용·회사 시험 계정에서 로컬 파일, 온라인 전용 파일, 혼합 폴더를 붙여넣기와 Ctrl+드래그로 복사한다. 건너뛰기 시 다운로드 요청 유무, 오프라인·재연결·취소 시 원본과 기존 대상 보존, 재복사와 진행률을 확인한다. OneDrive가 포함된 이동과 OneDrive 대상으로의 전송은 탐색기에 맡긴다.
-- [ ] **업데이트와 제거**　버전이 다른 두 설치 경로에서 연동 전환, 구 DLL 잠금과 재로그인 후 제거를 확인한다. 현재는 새 폴더에 풀어 전환한다. 문제가 재현되면 버전별 DLL 경로와 이전 파일의 안전한 정리를 검토한다.
+- [ ] **첫 공개 업데이트**　0.1.7부터 [GitHub 릴리스에 등록된 패키지의 SHA-256을 검증](docs/update.md)한다. 최초 도입 버전은 수동 설치가 필요하다. 다음 정식 릴리스 공개 후 이전 버전의 설정에서 버전 확인부터 다운로드, 교체, 재시작까지 검증한다.
+- [ ] **업데이트와 제거**　버전이 다른 두 설치 경로에서 연동 전환, 구 DLL 잠금과 재로그인 후 제거를 확인한다. 0.1.7에서는 Windows 10 Sandbox에서 설치 폴더 이동·삭제 후 기본 복사와 연동 복구를 확인했다. Windows 11에서 같은 절차와 DLL 잠금 시 동작을 확인한다.
 - [ ] **보조 조작**　오른쪽 드래그와 별도 우클릭 메뉴의 표시·실행·해제를 따로 기록한다. 기본 붙여넣기와 왼쪽 드래그에는 별도 메뉴 등록이 필요 없다.
 
 ### 보류한 범위

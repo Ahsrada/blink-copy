@@ -68,7 +68,7 @@ pub(super) fn background(hwnd: HWND, dc: HDC, c: Colors) {
             !child.is_null() && IsWindowVisible(child) != 0
         };
         let lines: &[i32] = if visible(Id::Back) {
-            &[58, 133, 211, 318]
+            &[58, 133, 211, 318, 374]
         } else if visible(Id::Start) {
             &[318]
         } else {
@@ -128,6 +128,9 @@ fn glyph(id: Id, label: &[u16]) -> Option<u16> {
         Pause if first == '재' as u16 => 0xe768,
         Pause => 0xe769,
         Save => 0xe74e,
+        Update if first == '업' as u16 => 0xe896,
+        Update if first == '취' as u16 => 0xe711,
+        Update => 0xe72c,
         Retry => 0xe72c,
         _ => return None,
     })

@@ -231,3 +231,28 @@ fn direct_rollback_never_removes_or_overwrites_concurrent_edits() -> io::Result<
     }
     Ok(())
 }
+
+#[test]
+fn recovery_requires_a_missing_file_on_a_known_local_path() -> io::Result<()> {
+    use std::fs;
+    let root = env::temp_dir().join(format!("blink-recovery-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let app = root.join("blink-copy.exe");
+    let dll = root.join(DLL);
+    fs::write(&app, b"application")?;
+    fs::write(&dll, b"library")?;
+    assert!(!recovery::missing(&app));
+    assert!(!recovery::missing(&root.join(r"..\missing\blink-copy.exe")));
+    assert!(!recovery::missing(Path::new(
+        r"\\server\share\blink-copy.exe"
+    )));
+    fs::remove_file(&dll)?;
+    assert!(recovery::missing(&app));
+    fs::create_dir(&dll)?;
+    fs::remove_file(&app)?;
+    assert!(!recovery::missing(&app));
+    fs::remove_dir(&dll)?;
+    fs::remove_dir(&root)?;
+    assert!(recovery::missing(&app));
+    Ok(())
+}

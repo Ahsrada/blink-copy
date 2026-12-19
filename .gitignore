@@ -1,3 +1,11 @@
 /target
 /.tools/
 /test/
+*.key
+*.pfx
+*.p12
+*.pem
+*.pvk
+*.p8
+*.pk8
+*.private

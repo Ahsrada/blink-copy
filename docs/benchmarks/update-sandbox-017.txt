@@ -1,0 +1,46 @@
+Blink Copy 0.1.7 수동 업데이트 시험
+
+Windows 10 Sandbox에서 네트워크와 클립보드 공유를 차단했다.
+기존 Sandbox 실행기의 Conflicts 설정을 빌려 게스트 시험 본문을 업데이트 시나리오로 바꿨다.
+아래의 Suite 값은 실행기 설정이다. 이 실행에서 파일명 충돌 시나리오는 수행하지 않았다.
+
+시작 버전은 target 아래 별도로 만든 0.0.1 시험 빌드다.
+시험 빌드에서만 GitHub 릴리스 정보와 ZIP 다운로드 응답을 로컬로 공급하고 교체 직후 실패 또는 강제 종료를 주입했다.
+업데이트 대상은 아래 SHA-256에 해당하는 0.1.7 Windows x64 ZIP이다.
+잘못된 파일명과 ZIP 변조 시 설치 거부, 다른 프로세스 보호, 잠긴 DLL 교체 보류를 확인했다.
+게스트에서 LoadLibraryW로 DLL을 매핑했다. 연동은 게스트 사용자 HKCU 4개 키로 확인했다.
+교체 실패와 강제 종료 후에는 기존 EXE·DLL·설명서와 등록 복구, 백업 잠금 시 복구 보류를 확인했다.
+연동을 켠 채로 내용이 같은 DLL을 유지하며 업데이트했다. 연동을 끈 상태에서는 DLL을 교체했다.
+설정 진입, 버전 확인, 업데이트, 취소, 재시도를 Win32 버튼으로 실행했다.
+재시작 후 EXE·DLL 해시, 개인 파일 보존, 라이선스 파일 개수와 임시 폴더 제거를 확인했다.
+
+8A785DEE3FB10F2A1D504D30C1A310CCCC25F322194933833C91E030BCA85BB1  blink-copy-0.1.7-windows-x64.zip
+6B682A62AB2FDB3D48752D401B5B16021485654911580348A8D3418239334115  blink-copy-0.1.7-windows-x64/blink-copy.exe
+B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C  blink-copy-0.1.7-windows-x64/blink_copy_shell.dll
+
+18:46:10.258 Suite=Conflicts run=433d42d5e4bc49b988be972f727bcfe8 OS=10.0.19041.0
+18:46:10.688 C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe SHA256=13C54C967B9744D658A6A587C6C4257E71AB3B669CC0A41A2CC8547783E97CF4
+18:46:10.719 C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+18:46:10.906 badname rejected: GitHub 릴리스 정보를 확인할 수 없습니다.
+18:46:10.969 badzip rejected: GitHub 릴리스의 파일 크기 또는 SHA-256이 일치하지 않습니다.
+18:46:11.016 busy rejected: 다른 Blink Copy 작업이 끝나면 다시 시도하세요.
+18:46:17.310 locked DLL rejected: C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll 파일을 교체할 수 없습니다. 사용 중인 창을 닫고 계속 잠겨 있으면 로그아웃 후 다시 시도하세요.
+다른 프로세스가 파일을 사용 중이기 때문에 프로세스가 액세스 할 수 없습니다. (os error 32)
+18:46:17.727 PASS fail full rollback and HKCU restored
+18:46:18.122 PASS locked backup preserved and rollback deferred
+18:46:18.391 GUI 새 작업  ·  Blink Copy
+18:46:18.688 GUI closed=True finished=True exit=0
+18:46:18.719 PASS crash full rollback and HKCU restored
+18:46:19.047 GUI 새 작업  ·  Blink Copy
+18:46:19.328 GUI closed=True finished=True exit=0
+18:46:19.375 PASS registered upgrade, locked unchanged DLL and cleanup
+18:46:19.406 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=13C54C967B9744D658A6A587C6C4257E71AB3B669CC0A41A2CC8547783E97CF4
+18:46:19.406 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+18:46:20.031 PASS no request before click: 현재 버전 0.0.1
+18:46:20.156 PASS only checked: 현재 버전 0.0.1  →  0.1.7  ·  설치 후 다시 시작
+18:46:20.266 PASS downloading: 현재 버전 0.0.1  ·  다운로드 중 45%
+18:46:21.578 PASS cancel: 현재 버전 0.0.1  ·  업데이트 취소됨
+18:46:23.516 GUI 새 작업  ·  Blink Copy
+18:46:23.797 GUI closed=True finished=True exit=0
+18:46:23.797 PASS GUI upgrade, restart, personal files and cleanup
+18:46:23.813 END PASS

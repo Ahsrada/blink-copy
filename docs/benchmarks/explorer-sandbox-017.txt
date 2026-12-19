@@ -1,0 +1,106 @@
+17:57:38.049 Suite=Recovery run=7be1f123ebe94356a4f14c06c0250832 OS=10.0.19041.0
+17:57:38.423 C:\Users\WDAGUtilityAccount\BlinkRoute\blink-copy.exe SHA256=83D5527F1DFC412E20B2E8FCF789978E61FEF06DCB1A22D942F5092C8F356819
+17:57:38.469 C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll SHA256=627EC61BBF82180409558946DB123BBDE5E8174C5A5D2FF221E859A01C99A951
+17:57:38.610 Explorer=10.0.19041.6159 (WinBuild.160101.0800)
+17:57:42.141 Blink launches for default-copy enable = 1 (baseline 0, expected 1)
+17:57:42.157 PASS default-copy enable verified all four guest HKCU keys
+17:57:43.204 Guest-only HKLM mirror enabled=True
+17:57:43.219 Starting same-volume Paste Copy batch=False fallback=[]
+17:57:43.486 Prior Windows move reverted=False
+17:57:46.110 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4536-1797670663353244900\from ^c
+17:57:46.845 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4536-1797670663353244900\to ^v
+17:57:47.641 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=True
+17:57:48.344 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4536-1797670663353244900\to ^z
+17:57:49.141 Prior Windows move reverted=True
+17:57:50.220 Blink launches for same-volume Paste Copy batch=False fallback=[] = 1 (baseline 1, expected 1)
+17:57:50.220 PASS same-volume Paste Copy batch=False fallback=[]
+17:57:50.227 Moved a previously loaded installation with all keys intact
+17:57:50.227 Starting same-volume Paste Copy batch=False fallback=[Loaded]
+17:57:50.360 Prior Windows move reverted=False
+17:57:52.547 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-3324-1797670670261402400\from ^c
+17:57:53.164 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-3324-1797670670261402400\to ^v
+17:57:53.876 Explorer DLLs=[] new Blink process observed=False
+17:57:54.594 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-3324-1797670670261402400\to ^z
+17:57:55.297 Prior Windows move reverted=False
+17:57:55.907 Blink launches for same-volume Paste Copy batch=False fallback=[Loaded] = 0 (baseline 2, expected 0)
+17:57:55.907 PASS same-volume Paste Copy batch=False fallback=[Loaded]
+17:57:55.907 Starting same-volume Drag Copy batch=False fallback=[Loaded]
+17:57:56.063 Prior Windows move reverted=False
+17:57:59.275 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4532-1797670675940574600\from\route.txt -> C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4532-1797670675940574600\to modifier=Ctrl
+17:58:00.985 Explorer DLLs=[] new Blink process observed=False
+17:58:01.704 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4532-1797670675940574600 ^z
+17:58:02.407 Prior Windows move reverted=False
+17:58:03.016 Blink launches for same-volume Drag Copy batch=False fallback=[Loaded] = 0 (baseline 2, expected 0)
+17:58:03.016 PASS same-volume Drag Copy batch=False fallback=[Loaded]
+17:58:05.532 Blink launches for default-copy disable = 1 (baseline 2, expected 1)
+17:58:05.532 PASS default-copy disable verified all four guest HKCU keys
+17:58:06.532 Guest-only HKLM mirror enabled=False
+17:58:06.532 C:\Users\WDAGUtilityAccount\BlinkRecovery\blink-copy.exe SHA256=83D5527F1DFC412E20B2E8FCF789978E61FEF06DCB1A22D942F5092C8F356819
+17:58:06.532 C:\Users\WDAGUtilityAccount\BlinkRecovery\blink_copy_shell.dll SHA256=627EC61BBF82180409558946DB123BBDE5E8174C5A5D2FF221E859A01C99A951
+17:58:09.688 Blink launches for default-copy enable = 1 (baseline 3, expected 1)
+17:58:09.688 PASS default-copy enable verified all four guest HKCU keys
+17:58:11.719 Blink launches for protected existing installation = 1 (baseline 4, expected 1)
+17:58:11.719 PASS valid installation protected
+17:58:12.719 Guest-only HKLM mirror enabled=True
+17:58:12.719 Absent C:\Users\WDAGUtilityAccount\BlinkRecovery with all four keys intact (Moved)
+17:58:12.719 Starting same-volume Paste Copy batch=False fallback=[Moved]
+17:58:12.829 Prior Windows move reverted=False
+17:58:14.829 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797670692748397300\from ^c
+17:58:15.443 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797670692748397300\to ^v
+17:58:16.172 Explorer DLLs=[] new Blink process observed=False
+17:58:16.876 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5288-1797670692748397300\to ^z
+17:58:17.579 Prior Windows move reverted=False
+17:58:18.188 Blink launches for same-volume Paste Copy batch=False fallback=[Moved] = 0 (baseline 5, expected 0)
+17:58:18.188 PASS same-volume Paste Copy batch=False fallback=[Moved]
+17:58:18.188 Starting same-volume Drag Copy batch=False fallback=[Moved]
+17:58:18.329 Prior Windows move reverted=False
+17:58:21.344 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5412-1797670698222101700\from\route.txt -> C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5412-1797670698222101700\to modifier=Ctrl
+17:58:23.032 Explorer DLLs=[] new Blink process observed=False
+17:58:23.735 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5412-1797670698222101700 ^z
+17:58:24.438 Prior Windows move reverted=False
+17:58:25.047 Blink launches for same-volume Drag Copy batch=False fallback=[Moved] = 0 (baseline 5, expected 0)
+17:58:25.047 PASS same-volume Drag Copy batch=False fallback=[Moved]
+17:58:26.047 Guest-only HKLM mirror enabled=False
+17:58:27.891 Blink launches for moved GUI = 1 (baseline 5, expected 1)
+17:58:27.891 PASS moved GUI removed stale registration and stayed disabled
+17:58:29.922 Blink launches for default-copy enable = 1 (baseline 6, expected 1)
+17:58:29.922 PASS default-copy enable verified all four guest HKCU keys
+17:58:30.923 Guest-only HKLM mirror enabled=True
+17:58:30.938 Absent C:\Users\WDAGUtilityAccount\BlinkMoved with all four keys intact (Deleted)
+17:58:30.938 Starting same-volume Paste Copy batch=False fallback=[Deleted]
+17:58:31.048 Prior Windows move reverted=False
+17:58:33.094 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797670710967948800\from ^c
+17:58:33.704 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797670710967948800\to ^v
+17:58:34.485 Explorer DLLs=[] new Blink process observed=False
+17:58:35.188 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-5640-1797670710967948800\to ^z
+17:58:35.891 Prior Windows move reverted=False
+17:58:36.501 Blink launches for same-volume Paste Copy batch=False fallback=[Deleted] = 0 (baseline 7, expected 0)
+17:58:36.501 PASS same-volume Paste Copy batch=False fallback=[Deleted]
+17:58:36.501 Starting same-volume Drag Copy batch=False fallback=[Deleted]
+17:58:36.657 Prior Windows move reverted=False
+17:58:39.657 Left drag C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6008-1797670716539516000\from\route.txt -> C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6008-1797670716539516000\to modifier=Ctrl
+17:58:41.344 Explorer DLLs=[] new Blink process observed=False
+17:58:42.047 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-6008-1797670716539516000 ^z
+17:58:42.766 Prior Windows move reverted=False
+17:58:43.376 Blink launches for same-volume Drag Copy batch=False fallback=[Deleted] = 0 (baseline 7, expected 0)
+17:58:43.376 PASS same-volume Drag Copy batch=False fallback=[Deleted]
+17:58:44.391 Guest-only HKLM mirror enabled=False
+17:58:47.047 Blink launches for modified stale registration = 1 (baseline 7, expected 1)
+17:58:47.047 PASS modified stale registration protected
+17:58:49.079 Blink launches for default-copy enable = 1 (baseline 8, expected 1)
+17:58:49.079 PASS default-copy enable verified all four guest HKCU keys
+17:58:50.094 Guest-only HKLM mirror enabled=True
+17:58:50.094 Starting same-volume Paste Copy batch=False fallback=[]
+17:58:50.204 Prior Windows move reverted=False
+17:58:52.251 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4584-1797670730120902900\from ^c
+17:58:52.860 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4584-1797670730120902900\to ^v
+17:58:53.657 Explorer DLLs=[C:\Users\WDAGUtilityAccount\BlinkRoute\blink_copy_shell.dll] new Blink process observed=True
+17:58:54.360 Explorer C:\Users\WDAGUtilityAccount\BlinkFixtures\undo-4584-1797670730120902900\to ^z
+17:58:55.063 Prior Windows move reverted=True
+17:58:56.141 Blink launches for same-volume Paste Copy batch=False fallback=[] = 1 (baseline 9, expected 1)
+17:58:56.141 PASS same-volume Paste Copy batch=False fallback=[]
+17:58:56.141 PASS explicit enable replaced stale registration and routed copy to Blink
+17:58:58.204 Blink launches for default-copy disable = 1 (baseline 10, expected 1)
+17:58:58.204 PASS default-copy disable verified all four guest HKCU keys
+17:58:59.204 Guest-only HKLM mirror enabled=False
+17:58:59.219 END PASS

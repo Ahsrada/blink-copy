@@ -149,9 +149,16 @@ fn buttons_stay_in_bounds_and_still_between_files() -> io::Result<()> {
         ] {
             header(&mut ui, Page::Settings, true, true);
             default_copy_status(&mut ui, registered, available);
-            settings(&mut ui)?;
+            settings(&mut ui, &updater::Updater::default())?;
             assert_eq!(ui.disabled.contains(&DefaultCopy), disabled);
-            for id in [DefaultCopy, ShellNote, ShellState, UndoNote] {
+            for id in [
+                DefaultCopy,
+                ShellNote,
+                ShellState,
+                UndoNote,
+                Version,
+                Update,
+            ] {
                 assert!(ui.rect(id).is_some());
             }
         }

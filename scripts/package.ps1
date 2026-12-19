@@ -75,22 +75,23 @@ try {
     [void](New-Item -ItemType Directory -Path "$folder\licenses")
     $notices = "$project\docs\licenses"
     Assert-OrdinaryDirectory $notices
-    $sourceFiles = @(Get-ChildItem -LiteralPath $notices -File)
+    $links = [regex]::Matches([IO.File]::ReadAllText("$folder\third-party.md"), '\((licenses/[^)]+)\)')
+    $sourceFiles = @($links | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
     if ($sourceFiles.Count -eq 0) { throw 'Third-party notices are missing' }
     foreach ($notice in $sourceFiles) {
-        Copy-PackageFile $notice.FullName (Join-Path "$folder\licenses" $notice.Name)
-    }
-    foreach ($match in [regex]::Matches([IO.File]::ReadAllText("$folder\third-party.md"), '\((licenses/[^)]+)\)')) {
-        $file = Join-Path $folder $match.Groups[1].Value
-        if (-not [IO.File]::Exists($file)) { throw "Missing notice $file" }
+        if ($notice -cnotmatch '\Alicenses/[A-Za-z0-9_.-]+\.(txt|html)\z') { throw "Unexpected notice $notice" }
+        Copy-PackageFile (Join-Path "$project\docs" $notice) (Join-Path $folder $notice)
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $release "$base.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
-    Test-PackageArchive $zip $folder
-    $exeDigest = (Get-FileHash -LiteralPath $packed -Algorithm SHA256).Hash
-    $dllDigest = (Get-FileHash -LiteralPath $packedDll -Algorithm SHA256).Hash
-    $zipDigest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    $archive = [IO.File]::OpenRead($zip)
+    try {
+        Test-PackageArchive $zip $folder
+        $exeDigest = (Get-FileHash -LiteralPath $packed -Algorithm SHA256).Hash
+        $dllDigest = (Get-FileHash -LiteralPath $packedDll -Algorithm SHA256).Hash
+        $zipDigest = (Get-FileHash -InputStream $archive -Algorithm SHA256).Hash
+    } finally { $archive.Dispose() }
     $lines = @("$zipDigest  $base.zip","$exeDigest  $base/blink-copy.exe","$dllDigest  $base/blink_copy_shell.dll")
     [IO.File]::WriteAllLines("$release\SHA256SUMS.txt", [string[]]$lines, [Text.Encoding]::ASCII)
     [pscustomobject]@{
