@@ -4,6 +4,18 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.1.8 작업 표시줄 진행률과 진행 창 위치 복원
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8) · [0.1.7에서 업데이트하는 방법](guide.md#설정에서-업데이트하기)
+
+작업 표시줄의 Blink Copy 버튼에 복사·이동 진행률을 막대로 표시한다. 창을 최소화해도 막대가 갱신된다. 진행 창을 닫을 때 위치를 저장하고 다음 작업에서 복원한다. 최소화 상태로 작업이 끝나면 최소화 전 좌표를 사용하고, 저장 위치가 화면 밖이면 현재 모니터의 작업 영역 안으로 조정한다.
+
+Windows 10에서 배포 빌드와 포맷·Clippy 검사, 기존 설정 파일 보호 시험을 통과했다. 배포 ZIP에 포함된 파일 16개를 압축 전 원본과 SHA-256으로 대조했다. Windows 코드 서명은 포함하지 않았다.
+
+- EXE SHA-256 `05317AEB86EFA2CD388F363CB60C07056D0261277C6C5A9537186FE0DF5B2138`
+- DLL SHA-256 `5F78F1D872B4AD1C3443359E41DAE97564AFCD1800AF86161925D9658CD17F4C`
+- ZIP SHA-256 `52A04B496246A820FF88FCAC75A4D1C8CF6BDB11D70E70B4718C077E18A2250C`
+
 ## 0.1.7 수동 업데이트와 탐색기 연동 복구
 
 [배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7) · [업데이트 절차](update.md) · [업데이트 시험](benchmarks/update-sandbox-017.txt) · [연동 복구 시험](explorer-sandbox.md#017-연동-정보-복구)

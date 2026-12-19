@@ -243,6 +243,7 @@ impl App {
                     }
                     Event::Drop(_) => {}
                     Event::Theme => self.ui.apply_theme(),
+                    Event::TaskbarCreated(hwnd) => self.ui.taskbar_created(hwnd),
                     Event::Rescale => {}
                 }
             }
@@ -601,12 +602,18 @@ impl App {
         self.polling = self.completed_at.is_some() || busy || self.updater.working();
         self.history.update(&snapshots, self.selected);
         self.ui.activate(self.page == Page::Jobs);
+        let selected = snapshots.iter().find(|s| s.id == self.selected);
+        let active = snapshots
+            .iter()
+            .find(|s| matches!(s.status, Status::Running | Status::Cancelling))
+            .or_else(|| snapshots.iter().find(|s| !s.status.is_finished()))
+            .or(selected.filter(|_| self.page == Page::Jobs));
+        self.ui.taskbar_progress(active);
         if unsafe { IsIconic(self.ui.hwnd) } != 0 {
             self.polling = true;
             return Ok(false);
         }
         self.ui.update_dpi()?;
-        let selected = snapshots.iter().find(|s| s.id == self.selected);
         view::header(
             &mut self.ui,
             self.page,

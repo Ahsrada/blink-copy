@@ -2,6 +2,7 @@
 //! into a window procedure or nested modal message loop.
 mod graph;
 mod paint;
+mod taskbar;
 use super::*;
 use std::{
     cell::{Cell, RefCell},
@@ -142,6 +143,7 @@ pub(super) enum Event {
     Command(HWND, u32),
     Drop(io::Result<Vec<PathBuf>>),
     Theme,
+    TaskbarCreated(HWND),
     Rescale,
 }
 
@@ -151,6 +153,7 @@ pub(super) enum Shortcut {
 }
 
 thread_local! {
+    static TASKBAR_CREATED: Cell<u32> = const {Cell::new(0)};
     static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
     static COLORS: Cell<Colors> = const { Cell::new(LIGHT) };
 }
@@ -231,6 +234,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: usize, lp: isize) 
     let colors = COLORS.get();
     let event = match msg {
         WM_CLOSE => Event::Close(hwnd),
+        id if id >= 0xc000 && id == TASKBAR_CREATED.get() => Event::TaskbarCreated(hwnd),
         WM_SYSCOMMAND if wp & !15 == NEW_JOB => Event::Menu(hwnd, Id::NewJob),
         WM_SYSCOMMAND if wp & !15 == CANCEL_ONE => Event::Menu(hwnd, Id::Cancel),
         WM_COMMAND
@@ -404,10 +408,20 @@ struct Child {
     meter: Option<u32>,
 }
 
+fn placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {
+    let mut result = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    (unsafe { GetWindowPlacement(hwnd, &mut result) } != 0).then_some(result)
+}
+
 pub(super) struct Window {
     pub(super) hwnd: HWND,
     main: HWND,
     progress: HWND,
+    taskbar: taskbar::Taskbar,
+    taskbar_ready: bool,
     children: Vec<Child>,
     fonts: Fonts,
     detail_style: Option<bool>,
@@ -419,6 +433,8 @@ pub(super) struct Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        self.remember_progress();
+        self.taskbar.update(self.hwnd, None);
         // Destroy the children while their fonts are still alive.
         unsafe {
             KillTimer(self.main, TICK);
@@ -485,6 +501,7 @@ impl Window {
             }
             Ok(hwnd)
         };
+        TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) });
         let main = create(CLASS)?;
         let progress = create(PROGRESS).inspect_err(|_| unsafe {
             DestroyWindow(main);
@@ -493,6 +510,8 @@ impl Window {
             hwnd: main,
             main,
             progress,
+            taskbar: taskbar::Taskbar::default(),
+            taskbar_ready: false,
             children: Vec::new(),
             fonts,
             detail_style: None,
@@ -660,24 +679,68 @@ impl Window {
         unsafe { SendMessageW(self.handle(id), msg, wp, lp) }
     }
 
+    pub(super) fn taskbar_created(&mut self, hwnd: HWND) {
+        if self.hwnd == hwnd {
+            self.taskbar.recreated();
+            self.taskbar_ready = true;
+        }
+    }
+
+    pub(super) fn taskbar_progress(&mut self, job: Option<&Snapshot>) {
+        if self.taskbar_ready {
+            self.taskbar.update(self.hwnd, job);
+        }
+    }
+
+    fn remember_progress(&self) {
+        if self.hwnd == self.progress
+            && unsafe { IsWindowVisible(self.progress) } != 0
+            && let Some(placement) = placement(self.progress)
+        {
+            let r = placement.rcNormalPosition;
+            let _ = crate::preferences::save_progress_position(r.left, r.top);
+        }
+    }
+
     pub(super) fn activate(&mut self, progress: bool) {
         let next = if progress { self.progress } else { self.main };
         if self.hwnd == next {
             return;
         }
-        // Follow the previous window across monitors before measuring for DPI.
-        let mut r = RECT::default();
-        unsafe {
-            if IsWindowVisible(self.hwnd) != 0 && GetWindowRect(self.hwnd, &mut r) != 0 {
-                SetWindowPos(
-                    next,
-                    null_mut(),
-                    r.left,
-                    r.top,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
-                );
+        self.remember_progress();
+        self.taskbar.update(self.hwnd, None);
+        self.taskbar_ready = false;
+        let saved = if progress {
+            crate::preferences::progress_position()
+        } else {
+            None
+        };
+        let origin = saved.or_else(|| {
+            if unsafe { IsWindowVisible(self.hwnd) } == 0 {
+                return None;
+            }
+            let r = placement(self.hwnd)?.rcNormalPosition;
+            Some((r.left, r.top))
+        });
+        if let Some((left, top)) = origin
+            && let Some(mut next_pos) = placement(next)
+        {
+            let r = next_pos.rcNormalPosition;
+            if let (Some(right), Some(bottom)) = (
+                left.checked_add(r.right - r.left),
+                top.checked_add(r.bottom - r.top),
+            ) {
+                next_pos.rcNormalPosition = RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                next_pos.showCmd = SW_HIDE as u32;
+                next_pos.flags = 0;
+                unsafe {
+                    SetWindowPlacement(next, &next_pos);
+                }
             }
         }
         self.hwnd = next;

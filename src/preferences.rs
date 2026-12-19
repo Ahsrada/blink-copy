@@ -59,7 +59,10 @@ fn config_dir() -> io::Result<PathBuf> {
     Ok(local.join("Blink Copy"))
 }
 
-fn read(path: &Path) -> io::Result<Option<(Settings, File)>> {
+const SETTINGS: &str = "settings.toml";
+const POSITION: &str = "progress-position.txt";
+
+fn read(path: &Path) -> io::Result<Option<(String, File)>> {
     let (file, meta) = match copy::pin(path, FILE_SHARE_READ | FILE_SHARE_DELETE) {
         Ok(pair) => pair,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -70,18 +73,43 @@ fn read(path: &Path) -> io::Result<Option<(Settings, File)>> {
     }
     let mut text = String::new();
     (&file).take(513).read_to_string(&mut text)?;
-    Ok(Some((Settings::decode(&text)?, file)))
+    Ok(Some((text, file)))
 }
 
-fn load_in(dir: &Path) -> io::Result<Settings> {
+fn load_text(dir: &Path, name: &str) -> io::Result<Option<String>> {
     if !dir.try_exists()? {
-        return Ok(Settings::default());
+        return Ok(None);
     }
     let dir = copy::checked_root(dir)?;
     let _guard = copy::pin_destination(&dir)?;
-    Ok(read(&dir.join("settings.toml"))?
-        .map(|row| row.0)
-        .unwrap_or_default())
+    Ok(read(&dir.join(name))?.map(|(text, _)| text))
+}
+
+fn load_in(dir: &Path) -> io::Result<Settings> {
+    load_text(dir, SETTINGS)?
+        .as_deref()
+        .map(Settings::decode)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+fn coordinates(text: &str) -> Option<(i32, i32)> {
+    let (x, y) = text
+        .strip_prefix("Blink Copy 1\n")?
+        .trim_end()
+        .split_once(' ')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+pub(crate) fn progress_position() -> Option<(i32, i32)> {
+    coordinates(&load_text(&config_dir().ok()?, POSITION).ok()??)
+}
+
+pub(crate) fn save_progress_position(x: i32, y: i32) -> io::Result<()> {
+    let data = format!("Blink Copy 1\n{x} {y}\n");
+    save_text(&config_dir()?, POSITION, &data, |old| {
+        coordinates(old).map(drop).ok_or_else(invalid)
+    })
 }
 
 pub(crate) fn load() -> io::Result<Settings> {
@@ -92,7 +120,17 @@ pub(crate) fn save(settings: Settings) -> io::Result<()> {
 }
 
 fn save_in(dir: &Path, preferences: Settings) -> io::Result<()> {
-    let data = preferences.encode()?;
+    save_text(dir, SETTINGS, &preferences.encode()?, |old| {
+        Settings::decode(old).map(drop)
+    })
+}
+
+fn save_text(
+    dir: &Path,
+    name: &str,
+    data: &str,
+    validate: impl FnOnce(&str) -> io::Result<()>,
+) -> io::Result<()> {
     let base = copy::checked_root(dir.parent().ok_or_else(invalid)?)?;
     let _parent = copy::pin_destination(&base)?;
     let dir = base.join(dir.file_name().ok_or_else(invalid)?);
@@ -102,8 +140,14 @@ fn save_in(dir: &Path, preferences: Settings) -> io::Result<()> {
         Err(e) => return Err(e),
     }
     let _guard = copy::pin_destination(&dir)?;
-    let target = dir.join("settings.toml");
+    let target = dir.join(name);
     let old = read(&target)?;
+    if let Some((text, _)) = &old {
+        if text == data {
+            return Ok(());
+        }
+        validate(text)?;
+    }
     let id = old.as_ref().map(|(_, f)| win32::handle_id(f)).transpose()?;
     let nonce = RandomState::new().hash_one(&dir);
     let temp = dir.join(format!(".blink-{nonce:016x}.part"));

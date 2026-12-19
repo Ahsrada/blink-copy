@@ -4,9 +4,9 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.7](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/blink-copy-0.1.7-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
+**[Windows x64 다운로드 · 0.1.8](https://github.com/Ahsrada/blink-copy/releases/download/0.1.8/blink-copy-0.1.8-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.8/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
 
-**0.1.7부터 설정에서 새 버전을 확인하고 같은 폴더에 설치할 수 있습니다.** 연동을 켠 채 프로그램 폴더를 옮겼다면 새 위치에서 앱을 실행하세요. 이전 설치가 사라진 것을 확인하면 [남아 있는 탐색기 등록을 정리](docs/guide.md#연동-해제와-제거)합니다.
+**0.1.8에서는 진행 창을 최소화해도 작업 표시줄에서 복사·이동 진행률을 확인할 수 있습니다.** 다음 작업의 진행 창은 마지막으로 닫은 위치에서 열립니다. 0.1.7 사용자는 **설정 → 버전 확인 → 업데이트**로 설치할 수 있습니다.
 
 [OneDrive에 있는 파일과 폴더](#onedrive에서-복사하기)를 로컬 폴더로 복사할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
 
@@ -45,6 +45,8 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 > [!WARNING]
 > **Blink Copy가 처리한 작업은 탐색기의 Ctrl+Z로 되돌릴 수 없습니다.** Ctrl+Z를 누르면 앞서 Windows에서 수행한 다른 작업이 취소될 수 있습니다. Windows가 처리한 작업은 탐색기의 실행 취소 메뉴에서 확인하세요.
+
+연동을 켠 채 프로그램 폴더를 옮겼다면 새 위치에서 앱을 실행하세요. 이전 설치가 사라진 것을 확인하면 [남아 있는 탐색기 등록을 정리](docs/guide.md#연동-해제와-제거)합니다.
 
 **Windows 기본 복사로 돌아가려면** 연동을 켰던 실행 파일에서 같은 스위치를 끄세요. 앱 창을 닫아도 설정은 유지됩니다. 해제에 성공하면 다음 복사부터 Windows가 처리합니다. 탐색기가 기존 DLL을 메모리에 보관하는 동안에는 파일 교체나 삭제가 제한될 수 있습니다. [연동 해제와 제거 방법](docs/guide.md#연동-해제와-제거)
 
@@ -102,7 +104,7 @@ Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.1.7은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
+Windows 10·11 x64용입니다. **0.1.8은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
 
 exFAT로 검증 복사하거나 파일을 복사해 덮어쓸 때, 또는 다른 볼륨에서 exFAT로 이동할 때는 다운로드 출처 표시(`Zone.Identifier`)가 빠집니다. 다른 추가 데이터 스트림이 있으면 전송을 중단하고 원본을 보존합니다.
 

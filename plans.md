@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**0.1.7에서 수동 업데이트, 이전 설치의 탐색기 연동 정보 자동 정리와 그래프 속도선 1px 변경을 구현했다.** 공개 평가판은 [0.1.7](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)이다. 현재 상태와 우선순위는 이 파일에서 관리한다.
+**[0.1.8](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8)에서 작업 표시줄 진행률 표시와 진행 창 위치 복원을 추가했다.** 현재 상태와 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -59,6 +59,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.5 | exFAT 검증 복사와 이동, 읽기 전용 항목의 볼륨 간 이동, 폴더 안의 링크 건너뛰기, 이동 시간 단축, 설치 경로 전환 수정 | [검증 기록](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선) · [Windows 11 시험](docs/benchmarks/windows-11-014.md) |
 | 0.1.6 | 복사 기반 덮어쓰기에서 쓰기·검증 완료까지 백업 보존, 소형 파일 검증 복사와 볼륨 간 이동의 복사 단계 병렬화 | [검증 기록](docs/release.md#016-덮어쓰기-보호와-소형-파일-전송-개선) · [작업자 수와 버전별 측정](docs/benchmarks/verified-016.md) |
 | 0.1.7 | [설정에서 수동 업데이트](docs/update.md), 이동·삭제된 설치의 탐색기 연동 정보 자동 정리, 그래프 속도선 1px | [동작과 보호 조건](docs/explorer-integration.md#017-연동-정보-자동-복구) · [Sandbox 시험](docs/explorer-sandbox.md#017-연동-정보-복구) |
+| 0.1.8 | 최소화 중에도 작업 표시줄에 진행률 표시, 진행 창 위치 저장과 복원 | [사용 설명서](docs/guide.md) · [배포 기록](docs/release.md) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
