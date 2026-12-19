@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**현재 배포 버전은 [0.2.1](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.1)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
+**현재 배포 버전은 [0.2.2](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.2)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -62,6 +62,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.8 | 최소화 중에도 작업 표시줄에 진행률 표시, 진행 창 위치 저장과 복원 | [사용 설명서](docs/guide.md) · [배포 기록](docs/release.md) |
 | 0.2.0 | MIT 라이선스 적용, ZIP 루트에 `LICENSE`와 제3자 고지 `third-party.html`을 넣고 `licenses` 폴더 제거 | [MIT 원문](LICENSE) · [제3자 고지](docs/third-party.md) · [패키지 구성](scripts/package.ps1) |
 | 0.2.1 | 사용 중인 DLL도 로그아웃 없이 업데이트, 검증까지 포함한 남은 시간, 파일별 검증 진행률과 보조 막대, 부드러운 그래프와 얇은 진행 막대 | [배포 기록](docs/release.md#021-업데이트와-진행-창-개선) · [Windows 11 시험](docs/benchmarks/windows-11-020.md#021-배포본) |
+| 0.2.2 | SSD에서 모든 크기의 파일 병렬 복사, 새 폴더를 한 번에 반영, 백신 검사 대기 제거, 이동 원본 삭제 전 디스크에서 재검증 | [배포 기록](docs/release.md#022-복사와-이동-속도-개선) · [측정](docs/research.md) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
@@ -69,7 +70,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 ## 0.2.1 이후 성능과 무결성
 
-[선행연구에서 고른 후보](docs/research.md)를 실제 제품으로 측정해 효과가 분명한 것만 남겼다. 적용한 항목은 다음 버전에 들어간다.
+[선행연구에서 고른 후보](docs/research.md)를 실제 제품으로 측정해 효과가 분명한 것만 남겼다. 적용한 항목은 0.2.2에 들어 있다.
 
 - [x] **1. 디스크에서 다시 읽는 검증**　적용했다. 볼륨 간 이동에서 원본을 지우기 직전에 대상을 Windows 캐시 없이 읽는다. `copy --verify`와 반영 전 검증은 기존처럼 캐시를 거친다.
 - [x] **2. 모든 크기의 파일 병렬 복사**　적용했다. 원본과 대상이 모두 SSD이면 크기와 관계없이 최대 8개씩 복사한다. 작업자 2~32개의 차이가 측정 오차 안이어서 자동 조정은 넣지 않았다.
