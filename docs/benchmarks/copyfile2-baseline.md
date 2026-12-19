@@ -1,6 +1,6 @@
 # CopyFile2 소형 파일 기준 측정
 
-2026-12-18 · Blink Copy 0.1.0 · [설계 1단계](rust-win32-file-copy.md)
+2026-12-18 · Blink Copy 0.1.0 · [설계 1단계](../rust-win32-file-copy.md)
 
 같은 SATA HDD에서 **4 KiB 파일 10,000개**를 새 폴더에 한 번에 하나씩 복사했다. 5회 모두 원본과 복사본의 파일명, 개수, 크기, BLAKE3 해시가 예상값과 일치했다.
 
@@ -24,7 +24,7 @@
 
 ## 재현
 
-프로젝트 루트에서 다음 명령을 실행한다. [측정 예제](../examples/baseline.rs)가 `target` 아래에 시험 데이터를 만든다. 기본값은 10,000개 1회다. 아래 명령은 과거 측정과 같은 수량과 반복 수를 지정한다.
+프로젝트 루트에서 다음 명령을 실행한다. [측정 예제](../../examples/baseline.rs)가 `target` 아래에 시험 데이터를 만든다. 기본값은 10,000개 1회다. 아래 명령은 과거 측정과 같은 수량과 반복 수를 지정한다.
 
 ```powershell
 .\rust.cmd cargo build --release --locked --bins --example baseline
@@ -35,4 +35,4 @@
 
 위 표의 5회 측정에 사용한 EXE의 SHA-256은 `7FFDC310FDF0D2425F3ED5B18B379DDB0F399970BEA48677A2F68415F2F9B495`이다. 측정 후 임시 파일 교체를 재현하는 테스트만 추가해 다시 빌드했다. 재빌드한 EXE는 전체 테스트 15개와 64개 파일 복사 2회의 해시 검증을 통과했다.
 
-이 측정은 Blink Copy 단독 기준이다. 이후의 프로그램 간 비교는 [벤치마크 안내](benchmarking.md)에서 확인할 수 있다.
+이 측정은 Blink Copy 단독 기준이다. 이후의 프로그램 간 비교는 [벤치마크 안내](../benchmarking.md)에서 확인할 수 있다.

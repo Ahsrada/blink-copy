@@ -31,6 +31,19 @@
 - [볼륨 간 시험](../scripts/sandbox/extra-transfers.ps1)은 게스트의 로컬 폴더와 결과 폴더의 볼륨 ID가 다르고 재분석 지점이 없을 때만 실행한다. 결과 폴더 아래 새 시험 사본을 남긴다. 별도 디스크 생성이나 포맷은 하지 않는다.
 - 시작·종료 대기와 별도로 게스트 제한 시간은 기본 300초다. `-TimeoutSeconds`로 변경할 수 있다. 종료 후 `result\history.log`와 `result\status.txt`가 남는다. `PASS`는 전체 통과, `PASS_WITH_SKIPS`는 일부 생략이며 `-RequireAll`을 지정하면 생략도 실패로 처리한다. 오류나 시간 초과는 실패다. 입력을 바꿔 재사용하지 말고 새 실행을 시작한다.
 
+## Windows 11에서 실패를 분류하는 순서
+
+1. **시작과 종료**　[실행기](../scripts/test-explorer.ps1)는 `System32\WindowsSandbox.exe`를 시작한다. 첫 로그 대기 90초와 결과 기록 뒤 프로세스 종료 대기 65초는 `-TimeoutSeconds`와 별개다. 로그가 없으면 Sandbox 가용성, 게스트 시작과 실행 ID부터 확인한다. `END PASS` 후 실행기가 실패하면 게스트 결과와 종료 오류를 각각 적는다. 이전 세션을 임의로 종료하지 않는다.
+2. **격리와 선택**　게스트는 `WDAGUtilityAccount`, 프로필, `C:\BlinkTools`와 실행 ID를 확인한다. 이 검사를 우회하지 않는다. [입력 도구](../scripts/sandbox/explorer.ps1)가 예상한 폴더와 창 핸들, 선택 항목, 포커스를 찾았는지 먼저 본다. Windows 11 탭에서 다른 창을 선택했다면 입력 도구의 재현 조건부터 기록한다.
+3. **처리 주체**　`-Suite Routes`로 한정해 EXE 실행 수, 등록 경로와 파일 결과를 대조한다. [기본 명령 ID 1·2](explorer-integration.md#기본-복사와-이동-전환)는 Windows 10 관찰값이다. 알 수 없는 명령을 기본 복사로 간주하지 않는다. `-Suite Large`는 Windows에 위임해도 파일 대조가 통과할 수 있으므로 `route=`와 `Blink launches=`를 함께 남긴다.
+4. **환경별 생략**　`-Suite Transfers`에서 별도 볼륨이 준비되지 않거나 Cloud Files 필터를 사용할 수 없으면 해당 로그와 조건을 남긴다. 게스트에서의 등록과 공급자 시험만으로 일반 사용자 권한의 Windows 11 연동 또는 실계정 동기화 확인을 완료 처리하지 않는다.
+
+실패한 범위만 재현한 뒤 수정을 확인할 수 있다. 전체 결과를 남길 때는 [인계 절차](../plans.md)에 따라 기본 `All`로 다시 실행한다.
+
+```powershell
+.\scripts\test-explorer.ps1 -Suite Routes -RequireAll -TimeoutSeconds 480
+```
+
 ## 0.1.4 OneDrive 시험
 
 2026-12-19 Windows 10 Sandbox에서 [전체 시험](benchmarks/explorer-sandbox-014.txt)이 생략 없이 `PASS`로 끝났다. 클라우드 복사와 기존 탐색기 연동을 같은 세션에서 확인했다. 일반 파일 1만 개는 한 번의 Blink Copy 실행으로 이름과 내용이 모두 일치했다. 실행 파일과 DLL의 SHA-256은 로컬 0.1.4 패키지와 일치했다.
@@ -59,13 +72,20 @@
 
 [셸 선택 검사](../src/drop_handler/data.rs)의 200ms에는 대상 확인, 형식 조회, 파일 목록 해석을 포함한다. 완료 직전에도 시간을 확인한다. 개별 Windows 호출이 늦게 반환하면 200ms를 넘길 수 있다. 예산 초과 시 탐색기에 맡기는 동작은 경과 시간을 주입해 따로 검사했다. 1만 개가 매번 Blink로 전달된다는 보장은 없다.
 
-## D·E 별도 시험
+## 두 볼륨을 사용하는 별도 시험
 
-기존 `D:\test`, `E:\test`가 서로 다른 쓰기 가능한 NTFS 볼륨에 있고 저장소가 D에 있을 때 아래 명령을 실행한다. 호스트 탐색기 설정과 클립보드는 바꾸지 않는다.
+기존 Windows 10 시험기는 D에 저장소가 있고 `D:\test`와 `E:\test`가 서로 다른 쓰기 가능한 NTFS 볼륨에 있다. 새 PC에서 같은 문자가 같은 장치를 가리킨다고 가정하지 않는다. 두 폴더를 시험용으로 사용할 수 있고 저장소가 E와 다른 볼륨에 있을 때만 아래 세 시험을 함께 실행한다. 호스트 탐색기 설정과 클립보드는 바꾸지 않는다.
 
 ```powershell
-$env:BLINK_TEST_DEST = 'E:\test'
-.\rust.cmd cargo test --frozen --target-dir target\shell-build --lib --bin blink-copy --test transfer_cli cross_volume -- --ignored
+$previousDest = $env:BLINK_TEST_DEST
+try {
+    $env:BLINK_TEST_DEST = 'E:\test'
+    .\rust.cmd cargo test --frozen --release --target-dir target\shell-build --lib --bin blink-copy --test transfer_cli cross_volume -- --ignored
+} finally {
+    $env:BLINK_TEST_DEST = $previousDest
+}
 ```
 
-실제 Windows 셸 데이터 개체를 사용해 D→E의 이동 허용과 D·E 혼합 선택 시 전체 이동을 Windows에 맡기는 판정을 확인했다. 혼합 시험에서는 붙여넣기를 실행하지 않는다. [CLI](../tests/transfer_cli.rs)와 [GUI 작업 대기열](../src/jobs/volume_tests.rs)은 각각 전용 시험 폴더를 만들어 실제 D→E와 E→D의 검증, 실패·취소 및 원본 보존을 확인한다. Windows 11과 물리적 다중 배율 화면은 별도 시험 대상이다.
+[셸 선택 시험](../src/drop_handler/data.rs)만 `BLINK_TEST_DEST`를 사용한다. 이 경로는 저장소와 다른 로컬 볼륨의 기존 폴더여야 한다. [CLI 시험](../tests/transfer_cli.rs)과 [대기열 시험](../src/jobs/volume_tests.rs)은 `D:\test`와 `E:\test`를 코드에서 직접 지정한다. 환경 변수로 두 시험의 경로를 바꿀 수 없다. 경로 구성이 다르면 `BLINK_TEST_DEST`에 조건에 맞는 기존 폴더를 지정하고 `.\rust.cmd cargo test --frozen --release --lib real_cross_volume_shell_selection -- --ignored`로 셸 시험만 실행할 수 있다. 실행 뒤에는 위 예시처럼 환경 변수를 복원한다. 적용할 수 없는 시험은 생략 사유를 기록한다.
+
+Windows 10에서 실제 셸 데이터 개체를 사용해 D→E의 이동 허용과 D·E 혼합 선택 시 전체 이동을 Windows에 맡기는 판정을 확인했다. 혼합 시험에서는 붙여넣기를 실행하지 않는다. [CLI](../tests/transfer_cli.rs)와 [GUI 작업 대기열](../src/jobs/volume_tests.rs)은 각각 전용 시험 폴더를 만들어 실제 D→E와 E→D의 검증, 실패·취소 및 원본 보존을 확인한다. Windows 11과 물리적 다중 배율 화면은 별도 시험 대상이다.

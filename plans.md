@@ -1,0 +1,110 @@
+# Blink Copy 개발 현황과 Windows 11 인계
+
+**다음 작업은 Windows 11 x64에서 탐색기 연동과 데이터 보호를 확인하는 것이다.** 공개 평가판은 [0.1.4](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)다. [제품 코드 기준 커밋](https://github.com/Ahsrada/blink-copy/commit/7ec97c8ca7f30881d0dcd9d2b02688bb24c795a0) 이후의 인계 문서는 `main`에 있다. 현재 상태와 우선순위는 이 파일에서 관리한다.
+
+[사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
+
+## Windows 11 에이전트 시작 지시
+
+> GitHub 원본 저장소의 `main`에서 시작한다. 아래 1순위 항목을 순서대로 확인하고, 문제가 생기면 최소 재현과 회귀 시험을 먼저 확보한다. 시험 도구의 실패와 제품 오류를 구분한다. CLI와 스크립트로 가능한 검증은 직접 수행한다. 실제 사용자 조작이 필요한 항목만 시험 환경, 조작 순서와 기대 결과를 정리해 요청한다. 결과와 남은 문제를 이 문서에 반영한다.
+
+### 1. 새 PC에서 원본 저장소 받기
+
+로컬 NTFS의 쓰기 가능한 일반 폴더에서 PowerShell을 연다. 클라우드 동기화 폴더나 정션은 피한다. 이미 클론했다면 저장소 루트에서 `git remote get-url origin`부터 확인한다.
+
+```powershell
+git clone --branch main https://github.com/Ahsrada/blink-copy.git
+Set-Location .\blink-copy
+git remote get-url origin
+git status --short --branch
+git rev-parse HEAD
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
+(Get-Item "$env:windir\explorer.exe").VersionInfo.FileVersion
+Get-Volume | Select-Object DriveLetter, FileSystem, DriveType, SizeRemaining
+Test-Path "$env:SystemRoot\System32\WindowsSandbox.exe"
+```
+
+`origin`은 `https://github.com/Ahsrada/blink-copy.git`, 시작 브랜치는 `main`이다. 시험한 커밋과 호스트 정보를 기록한다. 기존 작업 트리에 변경이 있으면 보존한다. 이전 PC의 `.tools`, `target`, 설정과 시험 데이터는 가져오지 않는다.
+
+### 2. 프로젝트 도구 설치와 첫 검증
+
+저장소 루트에서 다음 명령을 한 줄씩 실행한다. 설치나 빌드에 실패하면 해당 단계의 출력과 종료 코드를 먼저 확인한다. 처음 두 단계에는 네트워크가 필요하다.
+
+```powershell
+.\rust.cmd setup
+.\rust.cmd cargo fetch --locked
+.\rust.cmd rustc -Vv
+.\rust.cmd rustc --print sysroot
+.\rust.cmd cargo fmt --all -- --check
+.\rust.cmd cargo clippy --frozen --all-targets --all-features -- -D warnings
+.\rust.cmd cargo test --frozen --all-targets --all-features
+.\rust.cmd cargo test --release --frozen --all-targets --all-features
+.\scripts\test-explorer.ps1 -PrepareOnly
+```
+
+`sysroot`는 이 저장소의 `.tools\rustup` 아래, 호스트는 `x86_64-pc-windows-gnu`여야 한다. `-PrepareOnly`는 빌드와 설정 검사까지만 수행한다. Windows Sandbox를 사용할 수 있고 다른 Sandbox가 열려 있지 않을 때 다음 명령으로 실제 게스트 시험을 실행한다.
+
+```powershell
+.\scripts\test-explorer.ps1 -RequireAll -TimeoutSeconds 480
+```
+
+실행 결과는 `target\explorer-tests\<실행 폴더>\result`에 남는다. `status.txt`의 `PASS`, `history.log`의 `END PASS`, 실행기의 정상 종료를 함께 확인한다. 생략이나 시간 초과가 있으면 원인과 재시험 방법을 기록한다. Sandbox가 없으면 [GUI 진단과 패키지 검사](docs/development.md#배포본과-창-진단)를 계속한다. 호스트에서 게스트 스크립트를 직접 실행하거나 기본 복사 설정을 변경하지 않는다.
+
+## 구현 및 검증 현황
+
+| 버전 | 구현한 기능 | 확인 근거 |
+| --- | --- | --- |
+| 0.1.0 | Rust와 Win32 기반 GUI·CLI, 복사·이동, 임시 파일 반영, 선택 검증, 대기열·재시도·이력, 탐색기 붙여넣기와 왼쪽 드래그 | [초기 평가판](docs/archive/release-0.1.0.md) · [복사·이동 규칙](docs/transfer.md) |
+| 0.1.1 | 새 작업·설정 창과 분리된 진행 창에 높이 80px 그래프와 전체 진행 막대를 같은 진행률로 표시 | [기본 화면](docs/images/progress.png) · [검증 기록](docs/release.md#011-진행-창-크기-조정) |
+| 0.1.2 | 탐색기에서 같은 볼륨 이동을 Windows에 위임하고 모든 원본이 대상과 다른 볼륨일 때만 이동 인수 | [연동 조건](docs/explorer-integration.md#기본-복사와-이동-전환) |
+| 0.1.3 | Windows Sandbox 자동 시험, 다중 선택 개선, 이름 충돌 대기 중 다른 파일 처리, 덮어쓰기 승인 재검사 | [탐색기 시험](docs/explorer-sandbox.md#013-검증-결과) · [데이터 보호](docs/safety.md) |
+| 0.1.4 | OneDrive 원본 복사, 이미 내려받은 파일 재사용, 다운로드와 복사 진행률 분리, 본문·추가 스트림 필수 검증 | [시험 공급자 결과](docs/explorer-sandbox.md#014-onedrive-시험) · [실행 로그](docs/benchmarks/explorer-sandbox-014.txt) |
+
+소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
+
+**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11과 실제 OneDrive 계정은 아직 검증하지 않았다.
+
+## 남은 작업
+
+### 1순위 · Windows 11 호환성
+
+- [ ] **빌드와 자동 시험**　위 명령의 결과와 생략 사유를 남긴다. [패키지](scripts/package.ps1)를 만들고 새 ZIP의 EXE·DLL 해시와 이번 게스트가 실행한 두 파일의 해시를 대조한다.
+- [ ] **탐색기 동작**　아래 표에 따라 파일 결과와 처리 주체를 함께 판정한다. 1만 개 선택은 전수 대조 결과와 실제 Blink 실행 횟수를 각각 기록한다. [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 따른다.
+- [ ] **볼륨과 데이터 보호**　새 PC의 실제 볼륨 구성을 확인하고 [조건에 맞는 시험](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)만 진행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
+- [ ] **일반 사용자와 화면**　[GUI 진단](docs/development.md#배포본과-창-진단) 후 사용자에게 일반 권한의 탐색기에서 붙여넣기·왼쪽 드래그·연동 해제, 배율이 다른 모니터 사이의 창 이동, 키보드만으로 설정·충돌·일시정지·취소를 확인할 절차를 전달한다. 실제 결과를 받아 판정한다. 사용자 시험에서는 전용 사본을 사용하고 시작 전 설정으로 복원한다. Sandbox의 등록 방식과 실제 사용자 결과를 구분한다.
+
+| 탐색기에서 확인할 조건 | 기대 결과 |
+| --- | --- |
+| 일반 로컬 복사, Ctrl+C → Ctrl+V 또는 Ctrl+왼쪽 드래그 | Blink Copy가 한 번 처리한다. 짧은 작업은 진행 창이 보이지 않을 수 있다. |
+| 같은 볼륨의 잘라내기·붙여넣기 또는 기본 왼쪽 드래그 | Windows가 이동한다. 다른 볼륨으로 기본 드래그하면 Blink Copy가 복사한다. |
+| 모든 원본이 대상과 다른 볼륨에 있을 때 Ctrl+X → Ctrl+V 또는 Shift+왼쪽 드래그 | Blink Copy가 검증하고 반영한 뒤 원본을 삭제한다. 같은 볼륨 원본이 섞이면 Windows가 전체 이동을 처리한다. |
+| 충돌 3건과 일반 파일 2건 | 답을 기다리는 동안 일반 파일 2건은 완료된다. 덮어쓰기·건너뛰기·둘 다 유지·취소 결과를 각각 확인한다. |
+| 연동 해제 후 붙여넣기, 새 폴더에서 다시 등록 | 해제 후 Blink 실행 0회, 재등록 후 새 경로의 EXE만 실행된다. [이전 DLL이 메모리에 남는 경우](docs/explorer-integration.md#연동-해제와-dll-수명)도 구분한다. |
+
+### 2순위 · 실제 사용 환경과 후속 개선
+
+- [ ] **OneDrive**　허용된 개인용·회사 시험 계정에서 로컬 파일, 온라인 전용 파일, 혼합 폴더를 붙여넣기와 Ctrl+드래그로 복사한다. 건너뛰기 시 다운로드 요청 유무, 오프라인·재연결·취소 시 원본과 기존 대상 보존, 재복사와 진행률을 확인한다. OneDrive가 포함된 이동과 OneDrive 대상으로의 전송은 탐색기에 맡긴다.
+- [ ] **업데이트와 제거**　버전이 다른 두 설치 경로에서 연동 전환, 구 DLL 잠금과 재로그인 후 제거를 확인한다. 현재는 새 폴더에 풀어 전환한다. 문제가 재현되면 버전별 DLL 경로와 이전 파일의 안전한 정리를 검토한다.
+- [ ] **보조 조작**　오른쪽 드래그와 별도 우클릭 메뉴의 표시·실행·해제를 따로 기록한다. 기본 붙여넣기와 왼쪽 드래그에는 별도 메뉴 등록이 필요 없다.
+
+### 보류한 범위
+
+- Blink 작업을 탐색기 Ctrl+Z 이력에 넣는 기능은 [기존 검토](docs/benchmarks/ifileoperation-copy.md)에 따라 보류한다. 호스트에서 Ctrl+Z를 누르면 무관한 Windows 작업이 취소될 수 있다.
+- 소형 파일 최적화는 재현 가능한 회귀가 있을 때 재개한다. [기존 비교 126건](docs/benchmarks/matrix/README.md)을 반복할 필요는 없다. 비교가 필요하면 [측정 조건](docs/benchmarking.md)에 따라 HDD·SSD에서만 Saetta와 각 3회 비교한다. USB는 명시적 요청이나 관련 문제 재현 시에만 사용하고 단일 파일은 750 MiB로 제한한다.
+- 실제 SMB 단절·장치 분리·전원 손실, 비정상 종료 후 자동 이어받기와 코드 서명은 현재 보장 범위 밖이다. 평가판을 정식 배포하기 전에 검증 범위와 배포 조건을 별도로 결정한다.
+
+## 변경 시 지킬 기준
+
+- 순수 Rust와 Win32 API, 프로젝트 전용 `rust.cmd`를 사용한다. 별도 UI 프레임워크, 상주 에이전트, 키보드 훅을 추가하지 않는다. 셸에서 명령이나 대상이 불분명하면 Windows에 맡긴다.
+- 일반 로컬 복사의 내용 검증은 선택 사항이다. OneDrive 원본과 볼륨 간 이동은 검증을 생략하지 않는다. 교체 승인과 삭제 직전에 파일 식별자를 재확인한다. 취소해도 이미 완료한 항목은 유지하며 소유권이 불분명한 임시 파일과 백업은 보존한다.
+- 수정한 경로에 맞춰 시험한다. 단순 UI 수치 조정은 해당 화면과 레이아웃 위주로 확인한다. 공개 전에는 전체 시험과 패키지 대조를 거친다. 새 버전 번호와 배포 시점은 미정이다. 푸시·태그·릴리스는 사용자가 요청한 범위에서 진행한다.
+
+## 검증 결과 남기기
+
+Windows 11 첫 실행 후 `docs/benchmarks/`에 개인 경로를 가린 결과를 추가하고 [시험 기록 목록](docs/benchmarks/README.md)과 이 문서의 해당 항목에서 연결한다. 검증한 항목만 체크한다.
+
+| 기록할 내용 | 필요한 정보 |
+| --- | --- |
+| 환경 | 시험 날짜, Git 커밋, 호스트와 게스트 OS·탐색기 버전, Rust 버전, 볼륨 종류·파일 시스템, 화면 배율 |
+| 재현 | 실행 명령, EXE·DLL 해시, 조작 순서, 기대 결과와 실제 처리 주체, 파일·스트림 대조 결과 |
+| 판정 | 통과·실패·생략 건수와 이유, 로그 위치, 수정 커밋과 재시험 결과, 다음에 확인할 한 가지 |

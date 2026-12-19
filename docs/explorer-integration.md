@@ -6,7 +6,7 @@
 
 [셸 복사와 Ctrl+Z 후속 시험](benchmarks/ifileoperation-copy.md)에서 별도 EXE가 `IFileOperation`으로 복사한 파일은 탐색기에서 정상 취소됐다. 복사 직전 콜백은 연결한 작업에만 적용됐다. 사후 콜백에서 거부하더라도 이미 최종 이름으로 생성된 파일은 남았다. Blink의 반영 전 검증 방식은 유지한다.
 
-0.1.3의 [Windows Sandbox 자동 시험](explorer-sandbox.md)은 탐색기 입력, 연동 해제·재등록, 설치 경로 변경과 파일 보호를 검사한다. 일반 복사와 볼륨 간 이동에서 같은 이름의 항목을 발견하면 원본과 대상 정보를 표시하고, 선택하는 동안 같은 작업의 다른 파일을 계속 처리한다.
+0.1.4의 [Windows Sandbox 자동 시험](explorer-sandbox.md)은 탐색기 입력, 연동 해제·재등록, 설치 경로 변경, 파일 보호와 Cloud Files 공급자 동작을 검사한다. 일반 복사와 볼륨 간 이동에서 같은 이름의 항목을 발견하면 원본과 대상 정보를 표시하고, 선택하는 동안 같은 작업의 다른 파일을 계속 처리한다.
 
 ## OneDrive 원본
 
@@ -18,13 +18,21 @@ OneDrive 항목이 포함된 선택에서는 복사만 허용한다. 이동이 �
 
 같은 로컬 폴더에 `blink-copy.exe`와 `blink_copy_shell.dll`을 둔다. Saetta의 **붙여넣기 및 끌기**를 먼저 끈다. Blink Copy의 설정을 바꾸면 현재 사용자에게 즉시 적용된다. 원래 위치에서 연동을 끈 뒤 파일을 옮기거나 삭제한다. 명령줄에서는 `blink-copy.exe default-copy enable`, `disable`, `status`로 변경하거나 확인한다.
 
-[등록 코드](../src/default_copy.rs)는 현재 사용자의 COM 클래스와 `Directory` 및 `Drive`의 `DragDropHandlers`에만 등록한다. 기존 등록 정보가 다른 설치에 속하거나 일부만 남아 있으면 중단한다. 레지스트리 트랜잭션을 지원하지 않는 경우에만 [직접 변경과 실패 시 역순 복구](../src/default_copy/direct.rs)를 사용한다. 탐색기가 DLL을 계속 보유할 수 있어 명령 제시 전과 실행 직전에 [같은 등록 검사](../src/shell/registration.rs)를 실행한다. COM 클래스 소유자, 스레딩 모델, DLL 경로와 두 핸들러를 포함한 네 키가 일치해야 한다.
+[등록 코드](../src/default_copy.rs)는 현재 사용자의 COM 클래스와 `Directory` 및 `Drive`의 `DragDropHandlers`에만 등록한다. 기존 등록 정보가 다른 설치에 속하거나 일부만 남아 있으면 중단한다. 레지스트리 트랜잭션을 지원하지 않는 경우에만 [직접 변경과 실패 시 역순 복구](../src/default_copy/direct.rs)를 사용한다.
 
 [셸 확장](../src/drop_handler.rs)은 탐색기가 전달한 대상과 [파일 목록](../src/drop_handler/data.rs)을 읽는다. 기본 명령이 복사 또는 이동이고 원본의 허용 동작과 일치할 때만 Blink 명령을 제시한다. 이동을 허용하려면 [셸 항목 목록](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/ns-shlobj_core-cida)과 파일 경로 목록의 수, 순서, 경로가 일치해야 한다. 원본과 같은 폴더, 원본이나 대상 상위의 정션·심볼릭 링크, 링크 동작, 지원하지 않는 형식 등은 탐색기에 맡긴다. 명령이 실행되면 [익명 메모리 매핑](../src/drop_handler/launch.rs)으로 요청을 EXE에 전달한다. 상주 에이전트와 키보드 훅은 사용하지 않는다.
 
 이동 후보는 대상 폴더와 원본의 부모 폴더를 열어 볼륨 일련번호를 비교한다. 모든 원본의 볼륨이 대상과 다르다고 확인할 때만 이동을 인수한다. 같은 볼륨이 하나라도 섞이거나 판별할 수 없으면 전체 이동을 탐색기에 맡긴다. 이때 Ctrl을 누른 채 끌어 명시적으로 복사를 선택할 수 있지만 잘라낸 항목을 임의로 복사하지 않는다.
 
 이 방법은 시험한 탐색기가 붙여넣기와 드롭에 같은 메뉴 처리 절차를 쓰고 기본 명령 ID 1과 2를 각각 복사와 이동으로 사용하는 동작에 의존한다. Windows의 모든 버전과 대상에 보장된 계약은 아니다.
+
+## 연동 해제와 DLL 수명
+
+[연동 상태](../src/shell/registration.rs)는 현재 사용자 등록 네 키로 판정한다. COM 클래스 소유자, DLL 경로, 스레딩 모델과 두 핸들러가 이 설치본과 일치해야 한다. [명령을 제시할 때](../src/drop_handler.rs)와 [EXE를 실행하기 직전](../src/drop_handler/launch.rs)에 각각 확인한다. 중간에 연동을 끄거나 다른 경로로 다시 등록하면 이전 DLL은 새 작업을 시작하지 않는다.
+
+연동을 끄면 등록을 해제한다. DLL의 `DllCanUnloadNow`는 사용 중인 객체와 잠금이 없을 때 `S_OK`를 반환한다. Blink Copy는 탐색기에서 강제로 DLL을 내리거나 탐색기를 재시작하지 않는다. 파일 교체가 필요하면 [설치 경로를 분리해 업데이트](guide.md#연동-해제와-제거)한다.
+
+[0.1.4 게스트 로그](benchmarks/explorer-sandbox-014.txt#L159-L169)에서 네 키가 제거된 뒤에도 탐색기에 DLL이 보였다. 그 상태에서 붙여넣기로 시작된 Blink 프로세스는 0개였고 Windows 복사와 실행 취소가 동작했다. [새 경로로 재등록한 시험](benchmarks/explorer-sandbox-014.txt#L170-L211)에서는 충돌 창을 연 EXE의 경로까지 확인했다.
 
 ## 복사 완료와 탐색기 표시
 
@@ -69,7 +77,7 @@ OneDrive 항목이 포함된 선택에서는 복사만 허용한다. 이동이 �
 
 [IFileOperationProgressSink](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ifileoperationprogresssink)는 호출자가 연결한 `IFileOperation` 작업의 진행 상황을 알려 준다. 검토한 Microsoft 공개 API에서 탐색기의 기본 붙여넣기와 드롭 전체를 다른 엔진으로 넘기는 방법은 확인하지 못했다. 후킹과 프로세스 주입은 사용하지 않는다.
 
-## 이 PC에서 확인한 등록 방식
+## Windows 10에서 확인한 Saetta 등록 방식
 
 2026-12-18에 Windows 10 Enterprise 22H2(19045.6456)에서 설치된 Saetta의 패키지 선언 파일 `AppxManifest.xml`을 읽었다. 패키지 이름은 `WumingDev.SaettaFastFileCopy`, 버전은 1.4.9.0 x64였다.
 

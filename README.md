@@ -6,7 +6,7 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 **[Windows x64 다운로드 · 0.1.4](https://github.com/Ahsrada/blink-copy/releases/download/0.1.4/blink-copy-0.1.4-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.4/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
-**0.1.4에서 달라진 점**　[OneDrive 파일과 폴더를 로컬 폴더로 복사](#onedrive에서-복사하기)할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
+**0.1.4**부터 [OneDrive에 있는 파일과 폴더](#onedrive에서-복사하기)를 로컬 폴더로 복사할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
 
 ![Blink Copy의 80px 높이 전송 속도 그래프 미리보기](docs/images/progress.png)
 
@@ -29,7 +29,7 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 
 **설정 → 기본 복사를 Blink Copy로 변경**을 켜세요. 처음에는 꺼져 있으며 현재 사용자에게 즉시 적용됩니다. 다른 복사 프로그램의 자동 연동은 먼저 꺼 두세요.
 
-일반 로컬 파일과 폴더는 아래와 같이 처리합니다. **같은 볼륨 안의 이동은 Windows 탐색기가 처리합니다.**
+일반 로컬 파일과 폴더를 탐색기에서 복사하거나 이동할 때는 아래 규칙이 적용됩니다. **같은 볼륨 안의 이동은 Windows 탐색기가 처리합니다.** Blink Copy 창이나 명령줄에서 직접 시작하면 같은 볼륨 안의 이동도 Blink Copy가 처리합니다.
 
 | 탐색기 조작 | 같은 볼륨 안에서 | 다른 볼륨으로 |
 | --- | --- | --- |
@@ -37,12 +37,12 @@ Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프�
 | Ctrl+X → Ctrl+V 또는 Shift+왼쪽 드래그 | 이동 (탐색기) | 이동 (Blink Copy) |
 | 왼쪽 드래그 기본 동작 | 이동 (탐색기) | 복사 (Blink Copy) |
 
-여러 항목을 이동할 때는 모든 원본이 대상과 다른 볼륨에 있고 OneDrive 항목이 없을 때만 Blink Copy가 처리합니다. 그 외의 이동과 지원하지 않는 작업은 탐색기에 맡깁니다. 짧은 작업은 진행 창 없이 끝납니다.
+여러 항목을 이동할 때는 모든 원본이 대상과 다른 볼륨에 있고 OneDrive 항목이 없을 때만 Blink Copy가 처리합니다. 그 외의 이동과 지원하지 않는 작업은 탐색기에 맡깁니다. 충돌이나 오류 없이 약 0.5초 안에 끝나는 작업은 진행 창이 보이지 않을 수 있습니다.
 
 > [!WARNING]
 > **Blink Copy가 처리한 작업은 탐색기의 Ctrl+Z로 되돌릴 수 없습니다.** Ctrl+Z를 누르면 앞서 Windows에서 수행한 다른 작업이 취소될 수 있습니다. Windows가 처리한 작업은 탐색기의 실행 취소 메뉴에서 확인하세요.
 
-창을 닫아도 연동 설정은 유지됩니다. Windows 기본 복사로 돌아가거나 프로그램을 이동·삭제하려면 **기존 실행 파일에서 먼저 연동을 끄세요.** [연동 해제와 제거 방법](docs/guide.md#연동-해제와-제거)
+**Windows 기본 복사로 돌아가려면** 연동을 켰던 실행 파일에서 같은 스위치를 끄세요. 앱 창을 닫아도 설정은 유지됩니다. 해제에 성공하면 다음 복사부터 Windows가 처리합니다. 탐색기가 기존 DLL을 메모리에 보관하는 동안에는 파일 교체나 삭제가 제한될 수 있습니다. [연동 해제와 제거 방법](docs/guide.md#연동-해제와-제거)
 
 ## OneDrive에서 복사하기
 
@@ -59,7 +59,7 @@ OneDrive 항목이 포함된 이동과 OneDrive 폴더로 보내는 작업은 Wi
 - **진행 상황**　속도 그래프와 진행 막대를 한 창에서 확인합니다. **상세 보기**를 펼치면 현재 파일명, 파일별 진행률, 원본과 대상 경로가 표시됩니다.
 - **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다.
 - **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다. 결정하는 동안 같은 작업의 다른 파일을 계속 처리합니다.
-- **파일 내용 검증**　설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
+- **파일 내용 검증**　일반 로컬 복사는 설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
 - **드라이브 간 이동**　검증 설정과 관계없이 쓰기 완료를 요청하고 내용을 대조합니다. 원본을 삭제하기 직전에도 원본과 대상의 식별자와 내용을 다시 확인합니다.
 
 ## 지원 환경
@@ -87,14 +87,20 @@ Windows 10·11 x64용입니다. **0.1.4는 코드 서명이 없는 평가판**�
 
 ## 소스에서 빌드하기
 
-Windows x64의 PowerShell에서 저장소 루트로 이동한 뒤 실행합니다. 프로젝트 전용 Rust 도구와 캐시는 `.tools` 아래에 설치됩니다.
+Windows x64의 PowerShell에서 실행합니다. 최초 설치에는 네트워크 연결이 필요합니다. 프로젝트 전용 Rust 도구와 캐시는 `.tools` 아래에 설치됩니다.
 
 ```powershell
+git clone --branch main https://github.com/Ahsrada/blink-copy.git
+Set-Location .\blink-copy
 .\rust.cmd setup
 .\rust.cmd cargo fetch --locked
 .\scripts\package.ps1
 ```
 
-결과물은 `target\dist` 아래에 생성됩니다. [빌드 및 테스트](docs/development.md) · [벤치마크](docs/benchmarking.md) · [검증 기록](docs/release.md) · [설계 사양](docs/rust-win32-file-copy.md) · [개발 현황](docs/roadmap.md) · [제3자 고지](docs/third-party.md)
+`target\dist` 아래에 ZIP과 체크섬이 생성됩니다. 패키지 생성은 탐색기 설정을 변경하지 않습니다.
+
+## 개발과 검증
+
+**[Windows 11에서 개발 이어가기](plans.md)**에서 현재 구현, 첫 검증 순서와 남은 작업을 확인하세요. [문서 안내](docs/README.md) · [개발 환경과 테스트](docs/development.md) · [버전별 검증 기록](docs/release.md) · [제3자 고지](docs/third-party.md)
 
 문제가 발생하면 [GitHub 이슈](https://github.com/Ahsrada/blink-copy/issues)에 Windows 버전, 사용한 복사·이동 방법, 재현 순서와 오류 메시지를 남겨 주세요. 화면이나 이력 파일에 포함된 개인 경로는 가려 주세요.
