@@ -12,6 +12,8 @@
 
 Windows 10에서 배포 빌드와 포맷·Clippy 검사, 기존 설정 파일 보호 시험을 통과했다. 배포 ZIP에 포함된 파일 16개를 압축 전 원본과 SHA-256으로 대조했다. Windows 코드 서명은 포함하지 않았다.
 
+배포 후 Windows 10 Sandbox에서 [공식 0.1.7에서 0.1.8로 업데이트](update.md#017에서-018로-공개-업데이트)했다. 탐색기 연동을 끄거나 켠 경우와 DLL 잠금 해제 후 재시도한 경우 모두 같은 위치에서 재시작하고 설치된 파일 16개와 설정 보존을 확인했다. [실행 로그](benchmarks/update-sandbox-018.txt)
+
 - EXE SHA-256 `05317AEB86EFA2CD388F363CB60C07056D0261277C6C5A9537186FE0DF5B2138`
 - DLL SHA-256 `5F78F1D872B4AD1C3443359E41DAE97564AFCD1800AF86161925D9658CD17F4C`
 - ZIP SHA-256 `52A04B496246A820FF88FCAC75A4D1C8CF6BDB11D70E70B4718C077E18A2250C`

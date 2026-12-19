@@ -1,0 +1,96 @@
+Blink Copy 0.1.7 → 0.1.8 공개 업데이트 시험 · 2026-12-19
+Windows 10 Sandbox에서 공개된 0.1.7 ZIP을 풀고 설정의 버전 확인과 업데이트 버튼을 눌렀다.
+0.1.8 ZIP은 앱이 GitHub에서 직접 내려받았다. 각 조건은 새 게스트에서 실행했다.
+마지막 조건에서는 게스트 시험 프로세스가 0.1.7의 DLL을 직접 로드했다.
+처음에 시험 도구가 잠금 안내를 닫지 못해 확인 버튼을 클릭하도록 수정했다. 아래는 각 조건의 최종 실행 기록이다.
+
+탐색기 연동 기본값(꺼짐)
+
+19:17:14.349 Windows Sandbox 10.0.19041.0 live GitHub upgrade 0.1.7 -> 0.1.8
+19:17:14.599 C:\Input\old.zip SHA256=8A785DEE3FB10F2A1D504D30C1A310CCCC25F322194933833C91E030BCA85BB1
+19:17:14.911 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=6B682A62AB2FDB3D48752D401B5B16021485654911580348A8D3418239334115
+19:17:14.911 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+19:17:15.302 GUI pid=3048 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:17:15.646 GUI 현재 버전 0.1.7
+19:17:15.661 PASS version 0.1.7, verify on, dark theme
+19:17:15.661 Click version check
+19:17:15.817 GUI 현재 버전 0.1.7  →  0.1.8  ·  설치 후 다시 시작
+19:17:15.817 Click update
+19:17:15.817 GUI 현재 버전 0.1.7  ·  다운로드 준비 중
+19:17:16.958 PASS old process exited cleanly pid=3048
+19:17:17.130 GUI pid=4088 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:17:17.161 GUI 현재 버전 0.1.8
+19:17:17.161 PASS version 0.1.8, verify on, dark theme
+19:17:17.177 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=5F78F1D872B4AD1C3443359E41DAE97564AFCD1800AF86161925D9658CD17F4C
+19:17:17.192 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=05317AEB86EFA2CD388F363CB60C07056D0261277C6C5A9537186FE0DF5B2138
+19:17:17.224 PASS 16 package files match 0.1.8 SHA256, settings unchanged, personal file intact, no update residue
+19:17:17.364 GUI 현재 버전 0.1.8  ·  최신 버전입니다
+19:17:17.396 END PASS
+
+탐색기 연동 켜짐
+
+19:18:10.040 Windows Sandbox 10.0.19041.0 live GitHub upgrade 0.1.7 -> 0.1.8
+19:18:10.321 C:\Input\old.zip SHA256=8A785DEE3FB10F2A1D504D30C1A310CCCC25F322194933833C91E030BCA85BB1
+19:18:10.611 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=6B682A62AB2FDB3D48752D401B5B16021485654911580348A8D3418239334115
+19:18:10.619 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+19:18:11.087 PASS Explorer integration enabled and HKCU registration verified in guest
+19:18:11.228 GUI pid=4248 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:18:11.509 GUI 현재 버전 0.1.7
+19:18:11.509 PASS version 0.1.7, verify on, dark theme
+19:18:11.525 PASS 0.1.7 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:18:11.525 Click version check
+19:18:11.540 GUI 현재 버전 0.1.7  ·  확인 중
+19:18:11.665 GUI 현재 버전 0.1.7  →  0.1.8  ·  설치 후 다시 시작
+19:18:11.665 Click update
+19:18:11.665 GUI 현재 버전 0.1.7  ·  다운로드 준비 중
+19:18:11.806 GUI 현재 버전 0.1.7  ·  다운로드 중 20%
+19:18:12.088 PASS old process exited cleanly pid=4248
+19:18:12.243 GUI pid=3456 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:18:12.259 GUI 현재 버전 0.1.8
+19:18:12.259 PASS version 0.1.8, verify on, dark theme
+19:18:12.275 PASS 0.1.8 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:18:12.290 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=5F78F1D872B4AD1C3443359E41DAE97564AFCD1800AF86161925D9658CD17F4C
+19:18:12.321 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=05317AEB86EFA2CD388F363CB60C07056D0261277C6C5A9537186FE0DF5B2138
+19:18:12.353 PASS 16 package files match 0.1.8 SHA256, settings unchanged, personal file intact, no update residue
+19:18:12.353 GUI 현재 버전 0.1.8  ·  확인 중
+19:18:12.478 GUI 현재 버전 0.1.8  ·  최신 버전입니다
+19:18:12.509 END PASS
+
+탐색기 연동 켜짐, DLL 사용 중 설치 보류 후 해제하고 재시도
+
+19:19:53.022 Windows Sandbox 10.0.19041.0 live GitHub upgrade 0.1.7 -> 0.1.8
+19:19:53.303 C:\Input\old.zip SHA256=8A785DEE3FB10F2A1D504D30C1A310CCCC25F322194933833C91E030BCA85BB1
+19:19:53.585 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=6B682A62AB2FDB3D48752D401B5B16021485654911580348A8D3418239334115
+19:19:53.600 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+19:19:54.038 PASS Explorer integration enabled and HKCU registration verified in guest
+19:19:54.194 GUI pid=4208 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:19:54.475 GUI 현재 버전 0.1.7
+19:19:54.491 PASS version 0.1.7, verify on, dark theme
+19:19:54.491 PASS 0.1.7 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:19:54.491 Click version check
+19:19:54.507 GUI 현재 버전 0.1.7  ·  확인 중
+19:19:54.632 GUI 현재 버전 0.1.7  →  0.1.8  ·  설치 후 다시 시작
+19:19:54.678 Click update with verified 0.1.7 DLL loaded in the guest test process
+19:19:55.053 Lock notice Blink Copy dialog  C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll 파일을 교체할 수 없습니다. 사용 중인 창을 닫고 계속 잠겨 있으면 로그아웃 후 다시 시도하세요.
+다른 프로세스가 파일을 사용 중이기 때문에 프로세스가 액세스 할 수 없습니다. (os error 32)
+19:19:55.164 GUI 현재 버전 0.1.7  ·  업데이트 실패
+19:19:55.167 Dismissed DLL lock notice, ready to retry
+19:19:55.193 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=6B682A62AB2FDB3D48752D401B5B16021485654911580348A8D3418239334115
+19:19:55.200 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=B98511C0ED7AE205DB1A69D75682E1B4E06A242E89C83A03F6E47F7E76E9848C
+19:19:55.204 PASS update blocked while DLL in use, all original files, preferences and registration intact
+19:19:55.207 Released DLL and checking for 0.1.8 again
+19:19:55.356 GUI 현재 버전 0.1.7  →  0.1.8  ·  설치 후 다시 시작
+19:19:55.358 Click update
+19:19:55.361 GUI 현재 버전 0.1.7  ·  다운로드 준비 중
+19:19:55.495 GUI 현재 버전 0.1.7  ·  설치 준비 중
+19:19:55.636 PASS old process exited cleanly pid=4208
+19:19:55.935 GUI pid=4572 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:19:55.968 GUI 현재 버전 0.1.8
+19:19:55.971 PASS version 0.1.8, verify on, dark theme
+19:19:55.973 PASS 0.1.8 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:19:55.989 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=5F78F1D872B4AD1C3443359E41DAE97564AFCD1800AF86161925D9658CD17F4C
+19:19:56.003 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=05317AEB86EFA2CD388F363CB60C07056D0261277C6C5A9537186FE0DF5B2138
+19:19:56.009 PASS 16 package files match 0.1.8 SHA256, settings unchanged, personal file intact, no update residue
+19:19:56.016 GUI 현재 버전 0.1.8  ·  확인 중
+19:19:56.140 GUI 현재 버전 0.1.8  ·  최신 버전입니다
+19:19:56.185 END PASS
