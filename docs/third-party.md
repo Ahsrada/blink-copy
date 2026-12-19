@@ -1,6 +1,8 @@
 # Blink Copy 제3자 소프트웨어 고지
 
-Blink Copy 0.1.7의 Windows x64 실행 파일에 사용하는 구성 요소와 원문 고지입니다. 대상은 `x86_64-pc-windows-gnu`이며 기본 빌드와 `desktop` 빌드를 모두 포함합니다. Blink Copy 자체 코드의 라이선스는 저작권자가 별도로 정합니다.
+Blink Copy 자체 코드는 [MIT 라이선스](../LICENSE)를 따릅니다. 이 문서에는 Windows x64 실행 파일과 탐색기 연동 DLL에 사용하는 제3자 구성 요소와 원문 고지를 정리했습니다. 대상은 `x86_64-pc-windows-gnu`이며 기본 빌드와 `desktop` 빌드를 모두 포함합니다.
+
+배포 ZIP의 `third-party.html`에는 아래의 원문 고지를 모아 두었습니다. 저장소의 [원본 파일](licenses/)은 패키지를 만들 때 사용합니다.
 
 ## Windows API
 

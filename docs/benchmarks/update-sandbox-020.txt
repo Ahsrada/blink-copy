@@ -1,0 +1,29 @@
+Blink Copy 0.2.0 · Windows 10 Sandbox · 2026-12-19
+
+새 패키지 형식과 로컬 응답을 사용하는 시험 전용 0.1.99 빌드에서 0.2.0 배포 ZIP을 설치했다.
+네트워크와 클립보드 공유를 끈 상태에서 실행했다.
+
+19:28:35.011 Windows Sandbox 10.0.19041.0 offline upgrade, local test build 0.1.99 -> 0.2.0
+19:28:35.354 old.zip 5 root files SHA256=2B1A6ACA2F981477DBCA97FE354AA75969AF613647136A9F127AD9A1C01B50E3
+19:28:35.354 update.zip 5 root files SHA256=A0D19563379A053A2D16F3A123B5F58780A982AB829038BB163A42F4934A4D24
+19:28:35.542 Test build EXE SHA256=B6452B786F82554C2D6061EEBBEA75F07E58A18F8806103C3D131758C009BBBC
+19:28:35.542 Test build DLL SHA256=BB75411FE5F965D3C3A336827F27C7CBCE3A3EB7FCADC4A701E46EFE5FEC10B8
+19:28:35.948 PASS Explorer integration enabled and HKCU registration verified in guest
+19:28:36.120 GUI pid=4844 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:28:36.385 GUI 현재 버전 0.1.99
+19:28:36.385 PASS version 0.1.99, verify on, dark theme
+19:28:36.385 PASS 0.1.99 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:28:36.385 Click version check
+19:28:36.401 GUI 현재 버전 0.1.99  ·  확인 중
+19:28:36.542 GUI 현재 버전 0.1.99  →  0.2.0  ·  설치 후 다시 시작
+19:28:36.542 Click update
+19:28:36.557 GUI 현재 버전 0.1.99  ·  다운로드 준비 중
+19:28:36.682 PASS old process exited cleanly pid=4844
+19:28:36.963 GUI pid=4960 path=C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe title=새 작업  ·  Blink Copy
+19:28:36.979 GUI 현재 버전 0.2.0
+19:28:36.979 PASS version 0.2.0, verify on, dark theme
+19:28:36.995 PASS 0.2.0 Explorer integration checkbox on, owner, DLL and both handlers verified
+19:28:37.026 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink-copy.exe SHA256=B68EE3B827E27D1F340C287907C78B4E81E0A48E0C31A02221495C6CE801CDC8
+19:28:37.026 C:\Users\WDAGUtilityAccount\BlinkUpgrade\blink_copy_shell.dll SHA256=3B78900852F8A7844FCF4A13D6BD5EB19801A022E4489D7A12DCD5DDAA4ACD77
+19:28:37.073 PASS 5 installed files match 0.2.0 SHA256, settings unchanged, personal file intact, no licenses folder and no update residue
+19:28:37.104 END PASS

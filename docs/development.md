@@ -60,7 +60,7 @@ Rust 버전과 구성 요소는 [rust-toolchain.toml](../rust-toolchain.toml)에
 .\scripts\package.ps1
 ```
 
-GitHub 정식 릴리스에는 `blink-copy-<버전>-windows-x64.zip`과 `SHA256SUMS.txt`를 올립니다. 0.1.7부터 [앱 내 업데이트](update.md)는 GitHub 릴리스 API에서 ZIP의 이름과 크기, SHA-256을 확인합니다. 배포한 ZIP의 크기와 GitHub에 표시된 해시가 로컬 패키지와 일치하는지 확인하세요.
+GitHub 정식 릴리스에는 `blink-copy-<버전>-windows-x64.zip`과 `SHA256SUMS.txt`를 올립니다. ZIP의 최상위에 `blink-copy.exe`, `blink_copy_shell.dll`, `guide.md`, `LICENSE`, `third-party.html`을 넣습니다. [앱 내 업데이트](update.md)는 GitHub 릴리스 API에서 ZIP의 이름과 크기, SHA-256을 확인합니다. 배포한 ZIP의 크기와 GitHub에 표시된 해시가 로컬 패키지와 일치하는지 확인하세요.
 
 [탐색기 자동 시험](explorer-sandbox.md)과 같은 소스·툴체인으로 빌드했다면 이번 패키지의 EXE·DLL 해시를 해당 실행의 `history.log` 첫 부분과 대조합니다. ZIP에는 설명서도 포함되므로 이전 배포 ZIP의 해시와 다를 수 있습니다.
 

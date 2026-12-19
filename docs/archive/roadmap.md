@@ -104,7 +104,7 @@ Win32 진행 창과 설정, 최초 작업의 500ms 표시 지연을 구현했다
 
 다음 우선순위는 Windows 11에서 [동일 시험](../explorer-sandbox.md)을 재실행하고 실제 다중 배율 화면과 키보드 조작을 확인하는 것이다. 오른쪽 드래그와 별도 우클릭 메뉴는 기본 붙여넣기 및 왼쪽 드래그와 구분해 기록한다.
 
-당시 [목표 프롬프트](goal.md)를 보관한다. 공개 버전은 [0.1.4](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)다. 배포 전 `.\scripts\test-explorer.ps1 -RequireAll`로 검증하고 `.\scripts\package.ps1`로 패키지를 만든다. 이전 평가판 `target\dist\20261218-224236-798`은 동명 파일과 교체 보호 수정 `8682e37`을 포함하며 [소형 파일 회귀 시험 12건](../benchmarks/regression.md)을 통과했다. 그때의 1만 개 파일 복사 시간 중앙값은 기준본 대비 HDD 2.44%, SSD 7.00% 증가했다. 2026-12-19의 범위 조정에 따라 추가 USB 회귀 시험은 보류했다.
+[목표 프롬프트](goal.md)를 보관한다. 당시 공개 버전은 [0.1.4](https://github.com/Ahsrada/blink-copy/tree/0.1.4)였다. 배포 전 `.\scripts\test-explorer.ps1 -RequireAll`로 검증하고 `.\scripts\package.ps1`로 패키지를 만든다. 이전 평가판 `target\dist\20261218-224236-798`은 동명 파일과 교체 보호 수정 `8682e37`을 포함하며 [소형 파일 회귀 시험 12건](../benchmarks/regression.md)을 통과했다. 그때의 1만 개 파일 복사 시간 중앙값은 기준본 대비 HDD 2.44%, SSD 7.00% 증가했다. 2026-12-19의 범위 조정에 따라 추가 USB 회귀 시험은 보류했다.
 
 [최초 비교 기록](../benchmarks/matrix/README.md)에 126건의 실행, 88건의 자원 관측과 원자료 10개를 보관했다. 모든 쌍의 검증과 이번 실행이 만든 시험 폴더의 정리를 확인했다. [HDD 쓰기 완료 대기](../benchmarks/hdd-flush.md)를 분리해 검사했다. 기본 설정은 유지한다. 집계 명령으로 같은 결과를 재현할 수 있어 전체 실측을 다시 시작할 필요가 없다.
 

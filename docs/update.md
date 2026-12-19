@@ -1,6 +1,6 @@
 # Blink Copy 수동 업데이트
 
-0.1.7부터 [설정에서 버전을 확인하고 업데이트](guide.md#설정에서-업데이트하기)한다. 0.1.6 이하에는 이 기능이 없어 처음 한 번은 공식 릴리스의 ZIP을 직접 설치해야 한다.
+[설정에서 버전을 확인하고 업데이트](guide.md#설정에서-업데이트하기)한다.
 
 ## 조회와 설치
 
@@ -21,14 +21,14 @@
 ## 배포하기
 
 1. `pwsh -NoProfile -File .\scripts\package.ps1`로 Windows x64 ZIP과 `SHA256SUMS.txt`를 만든다. 패키지 생성만으로는 게시되지 않는다.
-2. 버전 번호와 같은 태그를 사용한다. 예를 들어 `0.1.7` 태그의 정식 릴리스에 `blink-copy-0.1.7-windows-x64.zip`과 `SHA256SUMS.txt`를 함께 올린다. 이후 패키지 구성을 바꿀 때는 이미 설치된 버전의 허용 목록과 호환되는지 먼저 확인한다.
+2. 버전 번호와 같은 태그를 사용한다. `0.2.0` 태그의 정식 릴리스에는 `blink-copy-0.2.0-windows-x64.zip`과 `SHA256SUMS.txt`를 함께 올린다. ZIP 최상위에 `guide.md`, `LICENSE`, `third-party.html`, `blink_copy_shell.dll`, `blink-copy.exe` 5개만 포함한다. 이후 패키지 구성을 바꿀 때는 이미 설치된 버전의 허용 목록과 호환되는지 먼저 확인한다.
 3. GitHub에 표시된 ZIP 크기와 SHA-256을 로컬 빌드와 대조한다. `.\rust.cmd cargo test --frozen --bin blink-copy update::network::tests::github_latest -- --ignored --nocapture`는 최신 공개 ZIP을 메모리에 내려받아 검증한다. 현재 빌드와 같은 버전이면 ZIP 내부 구조도 확인한다.
 
 앱은 GitHub API가 제공하는 `digest`를 사용한다. `SHA256SUMS.txt`는 직접 내려받은 사용자가 ZIP·EXE·DLL을 대조할 때 쓴다. 파일과 해시 모두 같은 배포처에서 받으므로 저장소의 배포 권한이 침해되어 둘 다 바뀌면 이 검사로는 감지할 수 없다. 릴리스 게시 권한과 GitHub 계정을 보호해야 한다.
 
 ## 0.1.7에서 0.1.8로 공개 업데이트
 
-2026-12-19에 Windows 10 Sandbox에서 [0.1.7 공식 ZIP](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)을 풀고 설정의 **버전 확인 → 업데이트**를 눌렀다. 각 시험에서 새 게스트를 사용했다. 0.1.7이 GitHub에서 최신 릴리스 정보를 조회하고 [0.1.8 패키지](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8)를 내려받았다. [조건별 실행 로그](benchmarks/update-sandbox-018.txt)
+2026-12-19에 Windows 10 Sandbox에서 당시의 0.1.7 공식 ZIP을 풀고 설정의 **버전 확인 → 업데이트**를 눌렀다. 각 시험에서 새 게스트를 사용했다. 0.1.7이 GitHub에서 최신 릴리스 정보를 조회하고 0.1.8 패키지를 내려받았다. [조건별 실행 로그](benchmarks/update-sandbox-018.txt)
 
 | 시작 조건 | 결과 |
 | --- | --- |

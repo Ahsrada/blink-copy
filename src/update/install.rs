@@ -187,7 +187,6 @@ pub(super) struct Installation {
     state: State,
     _gate: Option<OwnedHandle>,
     _root: File,
-    _licenses: Option<File>,
     directory: Option<File>,
 }
 
@@ -197,11 +196,6 @@ impl Installation {
         let guard = gate(root)?;
         let work = root.join(WORK);
         let _root = copy::pin_destination(root)?;
-        let licenses = root.join("licenses");
-        let _licenses = licenses
-            .try_exists()?
-            .then(|| copy::pin_destination(&licenses))
-            .transpose()?;
         let enabled = default_copy::enabled_at(exe)?;
         let mut entries = Vec::new();
         for (name, data) in files {
@@ -220,7 +214,6 @@ impl Installation {
             from: CURRENT.into(),
             to: to.into(),
             enabled,
-            licenses: _licenses.is_some(),
             entries,
             phase: Phase::Ready,
         };
@@ -249,7 +242,6 @@ impl Installation {
             state,
             _gate: Some(guard),
             _root,
-            _licenses,
             directory,
         })
     }
@@ -290,11 +282,6 @@ impl Installation {
         copy::checked_root(&work)?;
         let _root = copy::pin_destination(root)?;
         let directory = Some(copy::pin_destination(&work)?);
-        let licenses = root.join("licenses");
-        let _licenses = licenses
-            .try_exists()?
-            .then(|| copy::pin_destination(&licenses))
-            .transpose()?;
         let state = State::load(&work).map_err(|e| {
             io::Error::other(format!(
                 "업데이트 기록을 확인할 수 없습니다. {}\n{e}",
@@ -307,7 +294,6 @@ impl Installation {
             state,
             _gate,
             _root,
-            _licenses,
             directory,
         })
     }
@@ -336,12 +322,10 @@ impl Installation {
     }
 
     fn new_path(&self, name: &str) -> PathBuf {
-        self.work
-            .join(format!("{}.new", name.rsplit('/').next().unwrap()))
+        self.work.join(format!("{name}.new"))
     }
     fn backup(&self, name: &str) -> PathBuf {
-        self.work
-            .join(format!("{}.bak", name.rsplit('/').next().unwrap()))
+        self.work.join(format!("{name}.bak"))
     }
 
     pub(super) fn preparing(&self) -> bool {
@@ -389,7 +373,6 @@ impl Installation {
         }
         if self.state.phase != Phase::Ready
             || self.state.enabled != default_copy::enabled_at(&self.root.join(EXE))?
-            || self.state.licenses != self._licenses.is_some()
         {
             return Err(invalid());
         }
@@ -411,11 +394,6 @@ impl Installation {
         let exe = self.root.join(EXE);
         if self.state.enabled {
             default_copy::update_registration(&exe, false)?;
-        }
-        if !self.state.licenses {
-            let folder = self.root.join("licenses");
-            fs::create_dir(&folder)?;
-            self._licenses = Some(copy::pin_destination(&folder)?);
         }
         for (name, &(old, new)) in FILES.iter().zip(&self.state.entries) {
             if old == Some(new) {
@@ -571,10 +549,6 @@ impl Installation {
             if !self.preparing() {
                 remove(&self.backup(name), old)?;
             }
-        }
-        if self.state.phase == Phase::Restored && !self.state.licenses {
-            self._licenses.take();
-            let _ = fs::remove_dir(self.root.join("licenses"));
         }
         let record = self.work.join(self.state.phase.name());
         for child in fs::read_dir(&self.work)? {

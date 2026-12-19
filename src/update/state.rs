@@ -19,7 +19,7 @@ use windows_sys::Win32::{
 
 pub(super) type Digest = [u8; 32];
 pub(super) type Entry = (Option<Digest>, Digest);
-type Record = (String, String, String, bool, bool, Vec<Entry>);
+type Record = (String, String, String, bool, Vec<Entry>);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Phase {
@@ -44,14 +44,13 @@ pub(super) struct State {
     pub from: String,
     pub to: String,
     pub enabled: bool,
-    pub licenses: bool,
     pub entries: Vec<Entry>,
     pub phase: Phase,
 }
 
 fn binding(work: &Path) -> io::Result<String> {
     Ok(format!(
-        "Blink Copy 1 {:?} {:?}",
+        "Blink Copy 2 {:?} {:?}",
         fs::canonicalize(work)?,
         win32::file_id(work)?
     ))
@@ -64,7 +63,6 @@ impl State {
             &self.from,
             &self.to,
             self.enabled,
-            self.licenses,
             &self.entries,
         ))?;
         write(&work.join(self.phase.name()), &protect(data, true)?)
@@ -84,7 +82,7 @@ impl State {
         }
         let phase = found.ok_or_else(invalid)?;
         let bytes = read(&work.join(phase.name()), 65536)?;
-        let (id, from, to, enabled, licenses, entries): Record =
+        let (id, from, to, enabled, entries): Record =
             serde_json::from_slice(&protect(bytes, false)?)?;
         if id != binding(work)?
             || (from != CURRENT && to != CURRENT)
@@ -99,7 +97,6 @@ impl State {
             from,
             to,
             enabled,
-            licenses,
             entries,
             phase,
         })

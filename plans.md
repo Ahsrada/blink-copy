@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**[0.1.8](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8)에서 작업 표시줄 진행률 표시와 진행 창 위치 복원을 추가했다.** 현재 상태와 우선순위는 이 파일에서 관리한다.
+**현재 배포 버전은 [0.2.0](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.0)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -60,6 +60,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.6 | 복사 기반 덮어쓰기에서 쓰기·검증 완료까지 백업 보존, 소형 파일 검증 복사와 볼륨 간 이동의 복사 단계 병렬화 | [검증 기록](docs/release.md#016-덮어쓰기-보호와-소형-파일-전송-개선) · [작업자 수와 버전별 측정](docs/benchmarks/verified-016.md) |
 | 0.1.7 | [설정에서 수동 업데이트](docs/update.md), 이동·삭제된 설치의 탐색기 연동 정보 자동 정리, 그래프 속도선 1px | [동작과 보호 조건](docs/explorer-integration.md#017-연동-정보-자동-복구) · [Sandbox 시험](docs/explorer-sandbox.md#017-연동-정보-복구) |
 | 0.1.8 | 최소화 중에도 작업 표시줄에 진행률 표시, 진행 창 위치 저장과 복원 | [사용 설명서](docs/guide.md) · [배포 기록](docs/release.md) |
+| 0.2.0 | MIT 라이선스 적용, ZIP 루트에 `LICENSE`와 제3자 고지 `third-party.html`을 넣고 `licenses` 폴더 제거 | [MIT 원문](LICENSE) · [제3자 고지](docs/third-party.md) · [패키지 구성](scripts/package.ps1) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 

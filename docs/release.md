@@ -4,9 +4,21 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.2.0 MIT 라이선스와 배포 구성
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.0) · [MIT 라이선스](../LICENSE) · [제3자 고지](third-party.md) · [샌드박스 시험](benchmarks/update-sandbox-020.txt)
+
+ZIP 최상위 파일은 `blink-copy.exe`, `blink_copy_shell.dll`, `guide.md`, `LICENSE`, `third-party.html`이다. ZIP의 파일 5개를 패키징 전 원본과 대조했다. 제3자 고지 11개의 텍스트와 Rust 표준 라이브러리의 HTML 본문을 원본과 비교했다.
+
+Windows 10 Sandbox에서 새 ZIP 형식을 사용하는 시험 빌드로 0.2.0 배포본을 설치했다. 시험 빌드의 버전은 0.1.99로 지정했고 릴리스 정보와 ZIP은 로컬에서 공급했다. 재시작 후 파일 5개의 SHA-256, 탐색기 연동, 다크 테마, 파일 검증 설정과 개인 파일이 유지됐는지 확인했다. 설치 폴더에 `licenses`와 `.blink-update`가 남지 않았다.
+
+- EXE SHA-256 `B68EE3B827E27D1F340C287907C78B4E81E0A48E0C31A02221495C6CE801CDC8`
+- DLL SHA-256 `3B78900852F8A7844FCF4A13D6BD5EB19801A022E4489D7A12DCD5DDAA4ACD77`
+- ZIP SHA-256 `A0D19563379A053A2D16F3A123B5F58780A982AB829038BB163A42F4934A4D24`
+
 ## 0.1.8 작업 표시줄 진행률과 진행 창 위치 복원
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.8) · [0.1.7에서 업데이트하는 방법](guide.md#설정에서-업데이트하기)
+[0.1.8 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.8) · [당시 업데이트 시험](update.md#017에서-018로-공개-업데이트)
 
 작업 표시줄의 Blink Copy 버튼에 복사·이동 진행률을 막대로 표시한다. 창을 최소화해도 막대가 갱신된다. 진행 창을 닫을 때 위치를 저장하고 다음 작업에서 복원한다. 최소화 상태로 작업이 끝나면 최소화 전 좌표를 사용하고, 저장 위치가 화면 밖이면 현재 모니터의 작업 영역 안으로 조정한다.
 
@@ -20,7 +32,7 @@ Windows 10에서 배포 빌드와 포맷·Clippy 검사, 기존 설정 파일 �
 
 ## 0.1.7 수동 업데이트와 탐색기 연동 복구
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7) · [업데이트 절차](update.md) · [업데이트 시험](benchmarks/update-sandbox-017.txt) · [연동 복구 시험](explorer-sandbox.md#017-연동-정보-복구)
+[0.1.7 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.7) · [업데이트 절차](update.md) · [업데이트 시험](benchmarks/update-sandbox-017.txt) · [연동 복구 시험](explorer-sandbox.md#017-연동-정보-복구)
 
 설정의 **버전 확인**을 눌러 최신 정식 버전을 조회하고 **업데이트**를 눌러 기존 폴더에 설치한다. GitHub의 ZIP 파일명, 크기, SHA-256을 확인한다. 0.1.6 이하에서 처음 업데이트할 때는 새 ZIP을 직접 설치한다. 설치 위치를 옮겼을 때 이전 등록이 남아 있으면 앱을 직접 실행해 정리할 수 있다. 진행 그래프의 속도선은 1px로 조정했다.
 
@@ -28,7 +40,7 @@ Windows 10 Sandbox에서 0.1.7 배포 ZIP으로 변조 거부, 취소와 재시�
 
 ## 0.1.6 덮어쓰기 보호와 소형 파일 전송 개선
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.6) · [보호 절차와 한계](transfer.md) · [벤치마크와 재현 방법](benchmarks/verified-016.md)
+[0.1.6 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.6) · [보호 절차와 한계](transfer.md) · [벤치마크와 재현 방법](benchmarks/verified-016.md)
 
 복사로 기존 파일을 교체할 때는 검증 설정을 꺼도 임시 사본의 쓰기 완료를 요청하고 원본과 대조한다. 새 파일을 최종 이름으로 옮긴 뒤 쓰기 완료와 스트림 구성을 다시 확인할 때까지 기존 파일의 백업을 유지한다. 교체에 실패하면 복원을 시도하고 상태가 불확실하면 파일과 백업을 남긴다. 이미 교체가 끝난 다른 파일은 되돌리지 않는다.
 
@@ -44,7 +56,7 @@ ZIP의 파일 15개를 원본과 대조했다. 이번 버전에서는 Windows 11
 
 ## 0.1.5 exFAT 지원과 볼륨 간 이동 개선
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.5)
+[0.1.5 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.5)
 
 2026-12-19에 Windows 11에서 확인했다. 시험 조건과 결과는 [Windows 11 검증](benchmarks/windows-11-014.md)에 있다.
 
@@ -69,7 +81,7 @@ ZIP의 파일 15개를 원본과 대조했다. 이 패키지로 탐색기에서 
 
 ## 0.1.4 OneDrive 파일과 폴더 복사
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4) · [사용 방법](guide.md#onedrive에서-복사하기) · [Windows Sandbox 실행 기록](benchmarks/explorer-sandbox-014.txt)
+[0.1.4 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.4) · [사용 방법](guide.md#onedrive에서-복사하기) · [Windows Sandbox 실행 기록](benchmarks/explorer-sandbox-014.txt)
 
 OneDrive에서 일반 로컬 폴더로 복사할 때 PC에 있는 파일은 바로 복사하고 온라인 전용 파일은 다운로드와 복사 진행률을 따로 표시한다. OneDrive 원본의 본문과 추가 데이터 스트림은 검증 설정에 관계없이 대조한다. OneDrive 항목이 포함된 이동과 OneDrive가 대상인 작업은 탐색기에 맡긴다.
 
@@ -83,7 +95,7 @@ ZIP의 파일 15개를 원본과 대조했다. EXE와 DLL의 SHA-256은 게스�
 
 ## 0.1.3 탐색기 연동 안정화
 
-[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.3) · [Windows Sandbox 실행 기록](explorer-sandbox.md) · [데이터 보호 시험](safety.md) · [다중 선택 측정](benchmarks/selection-013.md)
+[0.1.3 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.3) · [Windows Sandbox 실행 기록](explorer-sandbox.md) · [데이터 보호 시험](safety.md) · [다중 선택 측정](benchmarks/selection-013.md)
 
 같은 이름의 항목을 확인하는 동안 다른 파일을 계속 처리한다. 검증 중 진행률을 유지하며, 검증 직후 일시정지한 경우 스트림 목록을 재확인한다. 마지막 반영 뒤의 취소와 정리 실패를 구분한다. 탐색기 연동은 상위 경로의 정션과 불완전한 등록을 감지하면 Windows에 작업을 맡긴다.
 
@@ -97,7 +109,7 @@ ZIP의 파일 15개를 원본과 대조했다. EXE와 DLL의 SHA-256은 게스�
 
 탐색기 연동에서 같은 볼륨의 이동은 Windows에 맡긴다. Blink Copy는 복사와 볼륨 간 이동을 처리한다. 여러 원본 중 하나라도 대상과 같은 볼륨이거나 판단이 불가능하면 탐색기가 전체 이동을 처리한다. [실행 취소 시험](benchmarks/explorer-undo.md)과 [탐색기 연동 범위](explorer-integration.md)에 근거와 제한을 기록했다.
 
-[배포 ZIP](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.2)의 파일 15개를 압축 전 원본과 대조했다. ZIP에서 꺼낸 EXE와 DLL의 해시를 확인하고 Windows Sandbox의 탐색기 10.0.19041.6159에서 아래 네 작업을 시험했다. 게스트에서는 사용자 등록을 확인한 후 같은 항목을 게스트 시스템 범위에도 등록했다. 호스트에는 등록하지 않았다.
+배포 ZIP의 파일 15개를 압축 전 원본과 대조했다. ZIP에서 꺼낸 EXE와 DLL의 해시를 확인하고 Windows Sandbox의 탐색기 10.0.19041.6159에서 아래 네 작업을 시험했다. 게스트에서는 사용자 등록을 확인한 후 같은 항목을 게스트 시스템 범위에도 등록했다. 호스트에는 등록하지 않았다.
 
 | 같은 볼륨에서 수행한 동작 | 처리 프로그램 | 직후 탐색기에서 Ctrl+Z 한 번 |
 |---|---|---|
@@ -116,7 +128,7 @@ D 드라이브에서 E 드라이브로의 실제 셸 선택 데이터 검사를 
 
 96 DPI에서 그래프를 408×80px로 조정했다. 기본 진행 창의 내용 영역은 448×196px다. [그래프 미리보기](images/progress.png)는 실제 렌더링 코드에 예시 데이터를 넣어 그렸다. 그래프와 레이아웃 테스트 4개, 포맷과 Clippy 검사를 통과했다. 탐색기에서의 복사·이동은 이번 패치에서 다시 시험하지 않았다.
 
-[배포 ZIP과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.1)의 버전은 실행 파일의 제품 버전과 일치한다. 패키지의 파일 15개를 압축 전 원본과 대조했다.
+배포 ZIP과 체크섬의 버전은 실행 파일의 제품 버전과 일치한다. 패키지의 파일 15개를 압축 전 원본과 대조했다.
 
 - EXE SHA-256 `114E0189826DD332F82B46D5F54D2CAA4A35967EE6ED8545504182FA844BA5F5`
 - DLL SHA-256 `70C226E1F086F1651111918453675A490EFE68C8DA77F67FDB4A50939C5F1F73`
@@ -124,6 +136,6 @@ D 드라이브에서 E 드라이브로의 실제 셸 선택 데이터 검사를 
 
 ## 0.1.0 초기 평가판
 
-[0.1.0 배포 파일](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.0) · [빌드별 검증 기록](archive/release-0.1.0.md)
+[0.1.0 소스](https://github.com/Ahsrada/blink-copy/tree/0.1.0) · [빌드별 검증 기록](archive/release-0.1.0.md)
 
 초기 평가판의 탐색기 표시 지연, 진행 창 변경, 메모리·핸들 사용량과 소형 파일 비교는 같은 버전 안에서 여러 차례 측정했다. 당시 기록은 실행 파일의 SHA-256으로 구분한다.

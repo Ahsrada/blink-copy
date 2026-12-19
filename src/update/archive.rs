@@ -9,24 +9,7 @@ use miniz_oxide::inflate::{
 use rawzip::{CompressionMethod, ZipArchive};
 use std::io;
 
-pub(super) const FILES: &[&str] = &[
-    "guide.md",
-    "third-party.md",
-    "licenses/COPYING.MinGW-w64-runtime.txt",
-    "licenses/gcc-COPYING.RUNTIME.txt",
-    "licenses/gcc-COPYING3.txt",
-    "licenses/rust-Apache-2.0.txt",
-    "licenses/rust-COPYRIGHT-library.html",
-    "licenses/rust-dependencies.txt",
-    "licenses/rust-LLVM-exception.txt",
-    "licenses/rust-mingw-README.txt",
-    "licenses/rust-MIT.txt",
-    "licenses/rust-Unicode-3.0.txt",
-    "licenses/windows-rs-Apache-2.0.txt",
-    "licenses/windows-rs-MIT.txt",
-    DLL,
-    EXE,
-];
+pub(super) const FILES: &[&str] = &["guide.md", "LICENSE", "third-party.html", DLL, EXE];
 
 fn inflate(data: &[u8], size: usize) -> io::Result<Vec<u8>> {
     let mut result = vec![0; size];

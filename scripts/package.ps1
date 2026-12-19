@@ -18,6 +18,35 @@ function Copy-PackageFile([string]$source, [string]$destination) {
     [IO.File]::Copy($entry.FullName, $destination, $false)
 }
 
+function Write-ThirdPartyNotices([string]$destination) {
+    $notices = Join-Path $project 'docs\licenses'
+    Assert-OrdinaryDirectory $notices
+    $index = [IO.File]::ReadAllText("$project\docs\third-party.md")
+    $links = [regex]::Matches($index, '\(licenses/([^)]+)\)')
+    $names = @($links | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $files = @(Get-ChildItem -LiteralPath $notices -Force)
+    if (!$names.Count -or $files.Count -ne $names.Count) { throw 'Check third-party notice list' }
+    $sections = foreach ($file in $files) {
+        $name = $file.Name
+        if ($name -cnotin $names -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected third-party notice: $name"
+        }
+        $text = [IO.File]::ReadAllText($file.FullName)
+        if (!$text.Trim()) { throw "Empty third-party notice: $name" }
+        if ($name -ceq 'rust-COPYRIGHT-library.html') {
+            $library = $text
+        } elseif ($name -cmatch '\A[A-Za-z0-9_.-]+\.txt\z') {
+            "<details><summary>$name</summary><pre>$([Net.WebUtility]::HtmlEncode($text))</pre></details>"
+        } else { throw "Unexpected third-party notice: $name" }
+    }
+    if (!$library.Contains('<body>')) { throw 'Invalid Rust library notices' }
+    $title = 'Blink Copy third-party notices'
+    $library = $library.Replace('<title>Copyright notices for The Rust Standard Library</title>',"<title>$title</title>")
+    $header = "<body><h1>$title</h1><style>pre{white-space:pre-wrap}summary{cursor:pointer}</style>"
+    $html = $library.Replace('<body>', $header + ($sections -join [Environment]::NewLine))
+    [IO.File]::WriteAllText($destination, $html, [Text.UTF8Encoding]::new($false))
+}
+
 function Test-PackageArchive([string]$archive, [string]$directory) {
     $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -File) {
@@ -71,17 +100,8 @@ try {
     Copy-PackageFile $exe.FullName $packed
     Copy-PackageFile $dll.FullName $packedDll
     Copy-PackageFile "$project\docs\guide.md" "$folder\guide.md"
-    Copy-PackageFile "$project\docs\third-party.md" "$folder\third-party.md"
-    [void](New-Item -ItemType Directory -Path "$folder\licenses")
-    $notices = "$project\docs\licenses"
-    Assert-OrdinaryDirectory $notices
-    $links = [regex]::Matches([IO.File]::ReadAllText("$folder\third-party.md"), '\((licenses/[^)]+)\)')
-    $sourceFiles = @($links | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-    if ($sourceFiles.Count -eq 0) { throw 'Third-party notices are missing' }
-    foreach ($notice in $sourceFiles) {
-        if ($notice -cnotmatch '\Alicenses/[A-Za-z0-9_.-]+\.(txt|html)\z') { throw "Unexpected notice $notice" }
-        Copy-PackageFile (Join-Path "$project\docs" $notice) (Join-Path $folder $notice)
-    }
+    Copy-PackageFile "$project\LICENSE" "$folder\LICENSE"
+    Write-ThirdPartyNotices "$folder\third-party.html"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $release "$base.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
