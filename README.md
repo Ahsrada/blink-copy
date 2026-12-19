@@ -4,7 +4,7 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.7](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/blink-copy-0.1.7-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
+**[Windows x64 다운로드 · 0.1.7](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/blink-copy-0.1.7-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.7)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.7/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
 
 **0.1.7부터 설정에서 새 버전을 확인하고 같은 폴더에 설치할 수 있습니다.** 연동을 켠 채 프로그램 폴더를 옮겼다면 새 위치에서 앱을 실행하세요. 이전 설치가 사라진 것을 확인하면 [남아 있는 탐색기 등록을 정리](docs/guide.md#연동-해제와-제거)합니다.
 
@@ -67,7 +67,29 @@ OneDrive 항목이 포함된 이동과 OneDrive 폴더로 보내는 작업은 Wi
 - **덮어쓰기 보호**　파일을 복사해 덮어쓸 때는 검증 설정을 꺼도 원본과 임시 사본을 대조합니다. 교체에 실패하면 기존 파일 복원을 시도합니다. 결과가 불확실하면 백업을 남기고 경로를 알려 줍니다.
 - **드라이브 간 이동**　검증 설정과 관계없이 쓰기 완료를 요청하고 내용을 대조합니다. 원본을 삭제하기 직전에도 원본과 대상의 식별자와 내용을 다시 확인합니다.
 
-## 소형 파일 전송 성능
+## 복사 시간 비교
+
+USB로 연결한 exFAT SSD에 **64 KiB 파일 10,000개**를 복사할 때 Blink Copy 0.1.7은 Windows 탐색기보다 평균 **46.96초(59.1%)** 빨리 끝났습니다. **750 MiB 파일 1개**는 차이가 약 **0.05초**였습니다. 탐색기에서 Ctrl+Z로 되돌릴 수 있어야 한다면 Windows 기본 복사를 사용하세요.
+
+![exFAT SSD 소형 파일과 대용량 파일의 복사 시간 및 NTFS HDD에서 Blink Copy, S 앱, Windows 탐색기의 복사 시간 비교](docs/images/copy-comparison.svg)
+
+<details>
+<summary>측정값을 표로 보기</summary>
+
+| 대상과 파일 구성 | Blink Copy | S 앱 1.4.9 | Windows 탐색기 |
+| --- | ---: | ---: | ---: |
+| USB exFAT SSD · 64 KiB × 10,000개 | 32.49초 (0.1.7) | 미측정 | 79.45초 |
+| USB exFAT SSD · 750 MiB × 1개 | 2.28초 (0.1.7) | 미측정 | 2.33초 |
+| 동일 NTFS HDD · 4 KiB × 30,000개 | 15.83초 (0.1.0) | 18.35초 | 59.97초 |
+
+</details>
+
+- [exFAT SSD 시험](docs/benchmarks/exfat-017.md)에서는 두 프로그램의 실행 순서를 바꿔 2회 측정하고 평균을 냈습니다. S 앱은 이 환경에서 측정하지 못했습니다.
+- [세 프로그램의 NTFS HDD 비교](docs/benchmarks/copy-30000.md)에는 Blink Copy 0.1.0 개발 당시 5회 측정한 중앙값을 썼습니다. S 앱만 기본 진행 창을 사용했습니다.
+
+두 시험 모두 Windows 10에서 탐색기의 기본 복사 엔진(`IFileOperation`)과 Blink Copy 명령줄을 진행 창 없이 실행했습니다. 내용 검증은 복사 후에 따로 진행했습니다. 장치와 파일 구성에 따라 결과가 달라지므로 같은 그래프 안에서 비교해 주세요.
+
+### 이전 버전의 검증 복사와 이동
 
 Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 폴더로 전송했습니다. 아래는 조건별 2회 평균입니다. 이동 시간에는 원본 삭제 직전 재검증과 삭제가 포함됩니다.
 

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="602" viewBox="0 0 860 602" role="img" aria-labelledby="title desc">
+<title id="title">파일 복사 시간 비교</title>
+<desc id="desc">64 KiB 파일 10,000개 · NTFS HDD → USB exFAT SSD  ·  2회 평균 — Blink Copy 0.1.7 32.49초, Windows 탐색기 79.45초. 750 MiB 파일 1개 · NTFS HDD → USB exFAT SSD  ·  2회 평균 — Blink Copy 0.1.7 2.28초, Windows 탐색기 2.33초. 4 KiB 파일 30,000개 · 동일 NTFS HDD  ·  5회 중앙값 — Blink Copy 0.1.0 15.83초, S 앱 1.4.9 18.35초, Windows 탐색기 59.97초.</desc>
+<g font-family="Malgun Gothic, Apple SD Gothic Neo, Noto Sans CJK KR, sans-serif">
+<rect width="860" height="602" rx="14" fill="#ffffff"/>
+<rect x="0.5" y="0.5" width="859" height="601" rx="13.5" fill="none" stroke="#d4dce4"/>
+<text x="26" y="39" font-size="23" font-weight="700" fill="#172638" text-anchor="start">복사 완료까지 걸린 시간</text>
+<text x="834" y="38" font-size="16" font-weight="400" fill="#485d70" text-anchor="end">초 단위  ·  짧을수록 빠름</text>
+<path d="M26 59 H834" stroke="#d8e1ea"/>
+<text x="26" y="92" font-size="19" font-weight="700" fill="#172638" text-anchor="start">64 KiB 파일 10,000개</text>
+<text x="834" y="91" font-size="16" font-weight="400" fill="#475e74" text-anchor="end">NTFS HDD → USB exFAT SSD  ·  2회 평균</text>
+<path d="M228 126 V194" stroke="#c7d2dc"/>
+<text x="228" y="118" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">0</text>
+<path d="M392 126 V194" stroke="#e2e8ee"/>
+<text x="392" y="118" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">30</text>
+<path d="M556 126 V194" stroke="#e2e8ee"/>
+<text x="556" y="118" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">60</text>
+<path d="M720 126 V194" stroke="#e2e8ee"/>
+<text x="720" y="118" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">90</text>
+<text x="26" y="150" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Blink Copy 0.1.7</text>
+<rect x="228" y="135" width="177.60" height="18" rx="3" fill="#008577"/>
+<text x="834" y="150" font-size="18" font-weight="700" fill="#172638" text-anchor="end">32.49초</text>
+<text x="26" y="186" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Windows 탐색기</text>
+<rect x="228" y="171" width="434.33" height="18" rx="3" fill="#4269ab"/>
+<text x="834" y="186" font-size="18" font-weight="700" fill="#172638" text-anchor="end">79.45초</text>
+<path d="M26 215 H834" stroke="#d8e1ea"/>
+<text x="26" y="248" font-size="19" font-weight="700" fill="#172638" text-anchor="start">750 MiB 파일 1개</text>
+<text x="834" y="247" font-size="16" font-weight="400" fill="#475e74" text-anchor="end">NTFS HDD → USB exFAT SSD  ·  2회 평균</text>
+<path d="M228 282 V350" stroke="#c7d2dc"/>
+<text x="228" y="274" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">0</text>
+<path d="M392 282 V350" stroke="#e2e8ee"/>
+<text x="392" y="274" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">1</text>
+<path d="M556 282 V350" stroke="#e2e8ee"/>
+<text x="556" y="274" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">2</text>
+<path d="M720 282 V350" stroke="#e2e8ee"/>
+<text x="720" y="274" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">3</text>
+<text x="26" y="306" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Blink Copy 0.1.7</text>
+<rect x="228" y="291" width="374.49" height="18" rx="3" fill="#008577"/>
+<text x="834" y="306" font-size="18" font-weight="700" fill="#172638" text-anchor="end">2.28초</text>
+<text x="26" y="342" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Windows 탐색기</text>
+<rect x="228" y="327" width="382.29" height="18" rx="3" fill="#4269ab"/>
+<text x="834" y="342" font-size="18" font-weight="700" fill="#172638" text-anchor="end">2.33초</text>
+<path d="M26 371 H834" stroke="#d8e1ea"/>
+<text x="26" y="404" font-size="19" font-weight="700" fill="#172638" text-anchor="start">4 KiB 파일 30,000개</text>
+<text x="834" y="403" font-size="16" font-weight="400" fill="#475e74" text-anchor="end">동일 NTFS HDD  ·  5회 중앙값</text>
+<path d="M228 438 V542" stroke="#c7d2dc"/>
+<text x="228" y="430" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">0</text>
+<path d="M392 438 V542" stroke="#e2e8ee"/>
+<text x="392" y="430" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">20</text>
+<path d="M556 438 V542" stroke="#e2e8ee"/>
+<text x="556" y="430" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">40</text>
+<path d="M720 438 V542" stroke="#e2e8ee"/>
+<text x="720" y="430" font-size="14" font-weight="400" fill="#53677b" text-anchor="middle">60</text>
+<text x="26" y="462" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Blink Copy 0.1.0</text>
+<rect x="228" y="447" width="129.77" height="18" rx="3" fill="#008577"/>
+<text x="834" y="462" font-size="18" font-weight="700" fill="#172638" text-anchor="end">15.83초</text>
+<text x="26" y="498" font-size="17" font-weight="600" fill="#172638" text-anchor="start">S 앱 1.4.9</text>
+<rect x="228" y="483" width="150.45" height="18" rx="3" fill="#916621"/>
+<text x="834" y="498" font-size="18" font-weight="700" fill="#172638" text-anchor="end">18.35초</text>
+<text x="26" y="534" font-size="17" font-weight="600" fill="#172638" text-anchor="start">Windows 탐색기</text>
+<rect x="228" y="519" width="491.74" height="18" rx="3" fill="#4269ab"/>
+<text x="834" y="534" font-size="18" font-weight="700" fill="#172638" text-anchor="end">59.97초</text>
+<text x="26" y="575" font-size="15" font-weight="400" fill="#485d70" text-anchor="start">각 그래프의 눈금은 다릅니다. S 앱은 NTFS에서만 측정했습니다.</text>
+</g>
+</svg>
