@@ -348,6 +348,11 @@ impl Fixture {
         }
         fs::remove_dir(self.destination)?;
         fs::remove_dir(src)?;
+        let settings = self.root.join("Blink Copy");
+        if settings.try_exists()? {
+            fs::remove_file(settings.join("progress-position.txt"))?;
+            fs::remove_dir(settings)?;
+        }
         fs::remove_dir(self.root)?;
         Ok(())
     }

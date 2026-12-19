@@ -272,6 +272,7 @@ fn main() -> Result<()> {
         }
         drop(saved);
         fs::remove_file(dir.join("settings.toml"))?;
+        fs::remove_file(dir.join("progress-position.txt"))?;
         drop(settings);
         fs::remove_dir(dir)?;
         drop(_profile);

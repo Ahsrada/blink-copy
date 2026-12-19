@@ -303,7 +303,7 @@ function Test-Route([string]$Exe, [string]$Verb, [bool]$Blink, [string]$Label) {
 function Test-Explorer {
     if (Get-Registered) { throw 'Explorer integration is already enabled. Disable it first.' }
     $formats = [Windows.Forms.Clipboard]::GetDataObject()
-    $formats = if ($formats) { @($formats.GetFormats($false)) } else { @() }
+    $formats = @(if ($formats) { $formats.GetFormats($false) })
     $files = $text = $null
     $effect = 5
     if ('FileDrop' -in $formats) {

@@ -64,7 +64,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
-**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. [exFAT](docs/benchmarks/windows-11-014.md#exfat-지원)·[NTFS USB](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)와의 이동도 확인했다. 이어서 [코드 점검에서 찾은 문제](docs/benchmarks/windows-11-014.md#코드-점검-뒤-수정)를 고쳤다. 이 변경은 [0.1.5](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선)에 들어 있다. FAT32와 실제 OneDrive 계정은 아직 검증하지 않았다.
+**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. [exFAT](docs/benchmarks/windows-11-014.md#exfat-지원)·[NTFS USB](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)와의 이동도 확인했다. 이어서 [코드 점검에서 찾은 문제](docs/benchmarks/windows-11-014.md#코드-점검-뒤-수정)를 고쳤다. 이 변경은 [0.1.5](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선)에 들어 있다. FAT32는 [0.2.0에서 가상 디스크로](docs/benchmarks/windows-11-020.md) 확인했다. 실제 OneDrive 계정은 아직 검증하지 않았다.
 
 ## 남은 작업
 
@@ -73,7 +73,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 [NTFS 볼륨 간 이동](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)은 USB로 확인했다. [설치 경로 전환 문제](docs/benchmarks/windows-11-014.md#설치-경로-전환-수정)는 수정했다. 키보드, 충돌, 취소와 탐색기 처리 주체는 [호스트 시험 스크립트](scripts/test-host.ps1)로 확인했다. 첫 검증을 진행한 PC는 Windows 11 Home이라 Sandbox가 없고 모니터가 하나다. `Routes`와 `Transfers`는 Sandbox를 지원하는 Windows 11 Pro 등에서 실행해야 한다.
 
 - [ ] **탐색기 동작**　위 `Routes` 결과를 아래 표와 비교한다. 파일 결과와 처리 주체를 함께 판정한다. 실패하면 [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 참고한다.
-- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 0.1.5는 exFAT와 NTFS USB에서 통과했다. 0.1.6은 Windows 11에서 병렬 처리 중 충돌·취소와 원본 보존을 다시 확인한다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
+- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 0.1.5는 exFAT와 NTFS USB에서 통과했다. 0.2.0은 Windows 11에서 [가상 디스크의 exFAT·NTFS 이동과 같은 볼륨·다른 볼륨의 충돌·취소](docs/benchmarks/windows-11-020.md)를 통과했다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
 - [ ] **일반 사용자와 화면**　[GUI 진단](docs/development.md#배포본과-창-진단) 후 사용자에게 일반 권한의 탐색기에서 붙여넣기·왼쪽 드래그·연동 해제, 배율이 다른 모니터 사이의 창 이동, 키보드만으로 설정·충돌·일시정지·취소를 확인할 절차를 전달한다. 실제 결과를 받아 판정한다. 사용자 시험에서는 전용 사본을 사용하고 시작 전 설정으로 복원한다. Sandbox의 등록 방식과 실제 사용자 결과를 구분한다.
 
 | 탐색기에서 확인할 조건 | 기대 결과 |
@@ -88,7 +88,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 - [ ] **OneDrive**　허용된 개인용·회사 시험 계정에서 로컬 파일, 온라인 전용 파일, 혼합 폴더를 붙여넣기와 Ctrl+드래그로 복사한다. 건너뛰기 시 다운로드 요청 유무, 오프라인·재연결·취소 시 원본과 기존 대상 보존, 재복사와 진행률을 확인한다. OneDrive가 포함된 이동과 OneDrive 대상으로의 전송은 탐색기에 맡긴다.
 - [x] **첫 공개 업데이트**　Windows 10 Sandbox에서 [공개판 0.1.7 → 0.1.8 업데이트](docs/update.md#017에서-018로-공개-업데이트)를 확인했다. 탐색기 연동을 끈 상태와 켠 상태, DLL 잠금 해제 후 재시도 모두 같은 폴더에서 새 버전으로 재시작했다.
-- [ ] **업데이트와 제거**　버전이 다른 두 설치 경로에서 연동 전환, 구 DLL 잠금과 재로그인 후 제거를 확인한다. 0.1.7에서는 Windows 10 Sandbox에서 설치 폴더 이동·삭제 후 기본 복사와 연동 복구를 확인했다. Windows 11에서 같은 절차와 DLL 잠금 시 동작을 확인한다.
+- [ ] **업데이트와 제거**　버전이 다른 두 설치 경로에서 연동 전환, 구 DLL 잠금과 재로그인 후 제거를 확인한다. 0.1.7에서는 Windows 10 Sandbox에서 설치 폴더 이동·삭제 후 기본 복사와 연동 복구를 확인했다. 0.2.0은 Windows 11에서 [같은 절차와 DLL 잠금 시 중단·재시도](docs/benchmarks/windows-11-020.md#업데이트와-설치-폴더)를 확인했다. 재로그인 후 제거가 남았다.
 - [ ] **보조 조작**　오른쪽 드래그와 별도 우클릭 메뉴의 표시·실행·해제를 따로 기록한다. 기본 붙여넣기와 왼쪽 드래그에는 별도 메뉴 등록이 필요 없다.
 
 ### 보류한 범위
