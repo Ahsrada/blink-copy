@@ -352,7 +352,8 @@ fn copy_with_policy(
     state.check()?;
     let dest = Destination::open(destination)?;
     let roots = plan(sources, &dest.path, state)?;
-    dest.walk(roots, Vec::new(), state, policy)
+    dest.walk(roots, Vec::new(), state, policy)?;
+    state.links_result()
 }
 
 // One destination per job. Only directory traversal or a batch of planned
@@ -466,6 +467,10 @@ impl Destination {
                     };
                     let entry = entry?;
                     let source = entry.path();
+                    if entry.file_type()?.is_symlink() {
+                        state.skip_link(source);
+                        continue;
+                    }
                     let metadata = entry.metadata().map_err(|e| at(&source, e))?;
                     supported(&source, &metadata)?;
                     Item::new(source, dest.join(entry.file_name()), &metadata)

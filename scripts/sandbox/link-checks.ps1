@@ -56,6 +56,7 @@ foreach ($operation in 'copy', 'move') {
     Invoke-LinkCase $operation $source "$junction\child"
     Invoke-LinkCase "$operation --overwrite" $source "$root\links"
     Invoke-LinkCase "$operation --verify" "$root\links" "$root\out"
+    [IO.Directory]::Delete("$root\out\links")
 
     if ((Get-Item -LiteralPath $fileLink).LinkType -ne 'SymbolicLink' -or
         (Get-Item -LiteralPath $dirLink).LinkType -ne 'SymbolicLink' -or

@@ -7,7 +7,10 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
+use windows_sys::Win32::{
+    Foundation::GENERIC_WRITE,
+    Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ},
+};
 
 fn cleanup(file: &File, path: &Path, error: Error) -> Error {
     match win32::discard(file) {
@@ -21,37 +24,27 @@ fn cleanup(file: &File, path: &Path, error: Error) -> Error {
 }
 
 fn flush(path: &Path, id: &FileId) -> io::Result<()> {
-    let writer = File::options()
-        .write(true)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    if win32::handle_id(&writer)? != *id {
-        return Err(issue(
-            ErrorKind::InvalidData,
-            path,
-            "파일이 교체되었습니다.",
-        ));
+    let open = |access| {
+        let file = File::options()
+            .access_mode(access)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if win32::handle_id(&file)? != *id {
+            return Err(issue(
+                ErrorKind::InvalidData,
+                path,
+                "파일이 교체되었습니다.",
+            ));
+        }
+        Ok(file)
+    };
+    let readonly = win32::clear_readonly(&open(FILE_READ_ATTRIBUTES)?)?;
+    let writer = open(GENERIC_WRITE);
+    if let Some(readonly) = readonly {
+        readonly.restore()?;
     }
-    writer.sync_all()
-}
-
-fn flush_for_move(file: File, path: &Path, id: &FileId) -> io::Result<File> {
-    // The normal copy handle has metadata and delete rights only. Re-check
-    // identity after both open transitions. Never flush or delete a substitute.
-    drop(file);
-    let flushed = flush(path, id);
-    let guard = fsops::for_rename(path, id, false).map_err(|e| {
-        issue(
-            e.kind(),
-            path,
-            &format!("임시 파일 확인 실패로 원본 보존  {e}"),
-        )
-    })?;
-    if let Err(e) = flushed {
-        return Err(cleanup(&guard, path, e));
-    }
-    Ok(guard)
+    writer?.sync_all()
 }
 
 fn verified(source: &Path, target: &Path, state: &Progress) -> io::Result<verify::VerifiedStreams> {
@@ -85,7 +78,6 @@ pub(super) fn publish_copy(
     approved: Option<(&FileId, &verify::ReplacementStreams)>,
     state: &Progress,
     verify: bool,
-    moving: bool,
     bytes: u64,
 ) -> io::Result<FileId> {
     let nonce = RandomState::new().hash_one(source);
@@ -93,11 +85,7 @@ pub(super) fn publish_copy(
     state.check()?;
     // Reopen the completed stage with read-sharing only after CopyFile2
     // releases its write access, so another read can check every stream.
-    let (mut file, pending) = win32::copy_pending(source, &path, state, false, bytes)?;
-    let id = win32::handle_id(&file).map_err(|e| cleanup(&file, &path, e))?;
-    if moving {
-        file = flush_for_move(file, &path, &id)?;
-    }
+    let (file, pending) = win32::copy_pending(source, &path, state, false, bytes)?;
     let result = (|| {
         let _verified = if verify {
             Some(verified(source, &path, state)?)
@@ -163,12 +151,10 @@ impl Removal {
         state.check()?;
         let _parents =
             super::pin_parents([self.source.parent().unwrap(), self.target.parent().unwrap()])?;
-        let (mut target, mut meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
-        if !self.dir && !verify::named_streams(&target)? {
-            drop(target);
+        if !self.dir {
             flush(&self.target, &self.target_id)?;
-            (target, meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
         }
+        let (target, meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
         if win32::handle_id(&target)? != self.target_id || meta.is_dir() != self.dir {
             return Err(issue(
                 ErrorKind::InvalidData,
@@ -181,10 +167,10 @@ impl Removal {
         // of a directory that has acquired any unplanned children.
         if self.dir {
             verify::ensure_plain_directory(&self.source)?;
-            fsops::delete_verified(&source)
+            win32::discard(&source)
         } else {
             let _streams = verified(&self.source, &self.target, state)?;
-            fsops::delete_verified(&source)
+            win32::discard(&source)
         }
     }
 }

@@ -30,9 +30,35 @@ pub struct Progress {
     resumed: Condvar,
     tracking: OnceLock<Mutex<Vec<Arc<ActiveFile>>>>,
     downloads: Mutex<Downloads>,
+    links: Mutex<Vec<PathBuf>>,
 }
 
 impl Progress {
+    pub(crate) fn skip_link(&self, path: PathBuf) {
+        self.links
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path);
+    }
+
+    pub(crate) fn links_result(&self) -> io::Result<()> {
+        let links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        if links.is_empty() {
+            return Ok(());
+        }
+        let mut message = format!(
+            "나머지 항목은 처리했고 링크 {}개는 원본에 남겼습니다. 필요한 링크는 탐색기에서 처리하세요.",
+            links.len()
+        );
+        for path in links.iter().take(10) {
+            message.push_str(&format!("\n{}", path.display()));
+        }
+        if links.len() > 10 {
+            message.push_str(&format!("\n외 {}개", links.len() - 10));
+        }
+        Err(io::Error::new(io::ErrorKind::Unsupported, message))
+    }
+
     // Snapshots and successful promotions share the tracking lock. A GUI tick
     // must never count one file as both in flight and published (or neither).
     pub(crate) fn commit(&self, bytes: u64, pending: u64) {

@@ -219,7 +219,11 @@ fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
         }
         while let Some((_, entries)) = stack.last_mut() {
             if let Some(entry) = entries.next() {
-                next = Some(entry?.path());
+                let entry = entry?;
+                if entry.file_type()?.is_symlink() {
+                    continue;
+                }
+                next = Some(entry.path());
                 break;
             }
             stack.pop();
@@ -566,8 +570,17 @@ impl<F: Resolver> Job<'_, F> {
                     stack.pop();
                     continue;
                 };
+                let entry = entry?;
+                let source = entry.path();
+                if entry.file_type()?.is_symlink() {
+                    if self.req.operation == Operation::Move {
+                        preserve.extend(source.ancestors().skip(1).map(Path::to_owned));
+                    }
+                    self.state.skip_link(source);
+                    continue;
+                }
                 Item {
-                    source: entry?.path(),
+                    source,
                     parent: frame.target.clone(),
                     root: None,
                 }
@@ -998,7 +1011,6 @@ impl<F: Resolver> Job<'_, F> {
             approval.map(Approval::file).transpose()?,
             self.state,
             moving || synced || self.req.verify,
-            moving,
             info.len(),
         )?;
         self.published.insert(dest_id);
@@ -1091,7 +1103,7 @@ pub(crate) fn run_resolved(
                 });
             }
         }
-        Ok(())
+        state.links_result()
     })();
     if let Err(e) = &outcome
         && e.kind() != ErrorKind::Interrupted

@@ -705,16 +705,29 @@ fn replacement_during_consent_never_inherits_the_approval() {
 
 #[test]
 fn delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams() {
-    for cause in ["cancel", "source", "target", "same bytes", "stream", "ok"] {
+    for cause in [
+        "cancel",
+        "source",
+        "target",
+        "same bytes",
+        "stream",
+        "ok",
+        "readonly",
+    ] {
         let dir = Temp::new();
         let src = dir.0.join("input");
         let target = dir.0.join("dest/input");
         let ads = dir.0.join("input:extra");
         fs::write(&src, b"input").unwrap();
         fs::write(&ads, b"extra").unwrap();
+        if cause == "readonly" {
+            let mut permissions = src.metadata().unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&src, permissions).unwrap();
+        }
         let state = Progress::default();
         let source_id = win32::file_id(&src).unwrap();
-        let target_id = staged::publish_copy(&src, &target, None, &state, true, true, 5).unwrap();
+        let target_id = staged::publish_copy(&src, &target, None, &state, true, 5).unwrap();
         let removal = staged::Removal::new(&src, source_id, &target, target_id, false);
         match cause {
             "cancel" => state.cancel(),
@@ -728,9 +741,13 @@ fn delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams() {
             _ => {}
         }
         let result = removal.finish(&state);
-        if cause == "ok" {
+        if matches!(cause, "ok" | "readonly") {
             result.unwrap();
             assert!(!src.exists());
+            assert_eq!(
+                target.metadata().unwrap().permissions().readonly(),
+                cause == "readonly"
+            );
             assert_eq!(fs::read(dir.0.join("dest/input:extra")).unwrap(), b"extra");
         } else {
             assert!(result.is_err(), "{cause}");

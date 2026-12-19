@@ -40,11 +40,11 @@ fn clsid(id: u64) -> String {
 
 pub(crate) fn keys(exe: &Path) -> io::Result<[Key; 4]> {
     let id = exe
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
+        .to_string_lossy()
+        .to_lowercase()
+        .bytes()
         .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
     keys_for(exe, id)
 }
@@ -154,7 +154,14 @@ impl OpenKey {
                 return Ok(false);
             }
             check(status)?;
-            if kind != REG_SZ || bytes as usize != size_of_val(data.as_slice()) || data != expected
+            if kind != REG_SZ
+                || bytes as usize != size_of_val(data.as_slice())
+                || String::from_utf16(&data)
+                    .ok()
+                    .map(|value| value.to_lowercase())
+                    != String::from_utf16(&expected)
+                        .ok()
+                        .map(|value| value.to_lowercase())
             {
                 return Ok(false);
             }

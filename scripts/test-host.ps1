@@ -146,7 +146,7 @@ function Invoke-Registration([string]$Exe, [string]$Verb, [int]$Expected = 0) {
 
 function Get-ClassKey([string]$Exe) {
     $hash = [bigint]::Parse('14695981039346656037')
-    foreach ($byte in [Text.Encoding]::UTF8.GetBytes($Exe)) {
+    foreach ($byte in [Text.Encoding]::UTF8.GetBytes($Exe.ToLowerInvariant())) {
         $hash = (($hash -bxor [bigint]$byte) * [bigint]1099511628211) % [bigint]::Pow(2, 64)
     }
     $hex = ([uint64]$hash).ToString('X16')

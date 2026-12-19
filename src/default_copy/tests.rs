@@ -8,11 +8,12 @@ const APP: &str = r"D:\유틸 📂\Blink Copy\blink-copy.exe";
 fn only_registers_the_sibling_dll_and_two_drop_targets() -> io::Result<()> {
     let [class, server, folder, drive] = keys(Path::new(APP))?;
     let clsid = class.path.strip_prefix(r"Software\Classes\CLSID\").unwrap();
-    assert_eq!(clsid, "{A87B7B76-6C8B-4417-E26B-54B6CFF66744}");
+    assert_eq!(clsid, "{A87B7B76-6C8B-4417-69C8-1F16D449A064}");
     assert_ne!(
         class.path,
         keys(Path::new(r"D:\other\blink-copy.exe"))?[0].path
     );
+    assert_eq!(class.path, keys(Path::new(&APP.to_lowercase()))?[0].path);
     assert_eq!(server.path, format!(r"{}\InprocServer32", class.path));
     assert_eq!(
         server.values,

@@ -147,6 +147,7 @@ fn locked_source_leaves_no_final_or_temporary_file_and_can_be_retried() {
 fn does_not_follow_junctions_in_roots_ancestors_or_walked_trees() {
     let fixture = Fixture::new();
     let source = fixture.dir("source");
+    fs::write(source.join("zz.txt"), b"after").unwrap();
     let dest = fixture.dir("dest");
     let regular = fixture.dir("regular");
     let link = source.join("junction");
@@ -169,6 +170,7 @@ fn does_not_follow_junctions_in_roots_ancestors_or_walked_trees() {
     assert!(!regular.join("item.txt").try_exists().unwrap());
     copy(&source, &dest, 1);
     assert!(!dest.join("source/junction").try_exists().unwrap());
+    assert_eq!(fs::read(dest.join("source/zz.txt")).unwrap(), b"after");
     assert_eq!(fs::read(regular.join("data.txt")).unwrap(), b"private");
     fs::remove_dir(link).unwrap();
 }

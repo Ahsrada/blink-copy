@@ -102,7 +102,7 @@ function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade')][string]$F
     Assert-GuestPaths $exe $guestData
     if ($Suite -in 'Links','Cloud') { return }
     $hash = [bigint]::Parse('14695981039346656037')
-    foreach ($byte in [Text.Encoding]::UTF8.GetBytes($exe)) {
+    foreach ($byte in [Text.Encoding]::UTF8.GetBytes($exe.ToLowerInvariant())) {
         $hash = (($hash -bxor [bigint]$byte) * [bigint]1099511628211) % [bigint]::Pow(2, 64)
     }
     $hex = ([uint64]$hash).ToString('X16')

@@ -1,10 +1,10 @@
 use std::{
-    ffi::c_void,
+    ffi::{OsString, c_void},
     fs::{File, OpenOptions},
     io,
     mem::offset_of,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, RawHandle},
     },
@@ -27,12 +27,14 @@ use windows_sys::Win32::{
         COPYFILE2_CALLBACK_STREAM_FINISHED, COPYFILE2_CALLBACK_STREAM_STARTED,
         COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
         COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, DELETE,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
         FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
         FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_WRITE_ATTRIBUTES,
-        FileDispositionInfo, FileDispositionInfoEx, FileRenameInfo, GetFileInformationByHandle,
-        GetFileTime, SYNCHRONIZE, SetFileInformationByHandle, SetFileTime,
+        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ,
+        FILE_WRITE_ATTRIBUTES, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
+        FileRenameInfo, GetFileInformationByHandle, GetFileTime, GetFinalPathNameByHandleW,
+        SYNCHRONIZE, SetFileInformationByHandle, SetFileTime,
     },
     System::{
         IO::IO_STATUS_BLOCK,
@@ -505,12 +507,78 @@ pub fn discard(temp: &File) -> io::Result<()> {
     {
         return Ok(());
     }
-    // Some filesystems only support the older disposition class.
+    let readonly = clear_readonly(temp)?;
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
     if unsafe {
         SetFileInformationByHandle(
             temp.as_raw_handle(),
             FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            size_of_val(&info) as u32,
+        )
+    } == 0
+    {
+        let error = io::Error::last_os_error();
+        if let Some(readonly) = readonly {
+            readonly.restore()?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub(crate) struct Readonly(File, u32);
+
+impl Readonly {
+    pub(crate) fn restore(self) -> io::Result<()> {
+        set_attributes(&self.0, self.1)
+    }
+}
+
+pub(crate) fn clear_readonly(file: &File) -> io::Result<Option<Readonly>> {
+    let attributes = information(file.as_raw_handle())?.dwFileAttributes;
+    if attributes & FILE_ATTRIBUTE_READONLY == 0 {
+        return Ok(None);
+    }
+    let mut name = vec![0u16; 32768];
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            FILE_NAME_NORMALIZED,
+        )
+    } as usize;
+    if length == 0 || length >= name.len() {
+        return Err(io::Error::last_os_error());
+    }
+    let editor = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(OsString::from_wide(&name[..length]))?;
+    if handle_id(&editor)? != handle_id(file)? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "파일이 교체되었습니다.",
+        ));
+    }
+    set_attributes(&editor, attributes & !FILE_ATTRIBUTE_READONLY)?;
+    Ok(Some(Readonly(editor, attributes)))
+}
+
+fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {
+    let info = FILE_BASIC_INFO {
+        FileAttributes: if attributes == 0 {
+            FILE_ATTRIBUTE_NORMAL
+        } else {
+            attributes
+        },
+        ..Default::default()
+    };
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
             std::ptr::from_ref(&info).cast(),
             size_of_val(&info) as u32,
         )
