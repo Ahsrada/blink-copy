@@ -32,6 +32,7 @@ pub struct Progress {
     resumed: Condvar,
     tracking: OnceLock<Mutex<Vec<Arc<ActiveFile>>>>,
     downloads: Mutex<Downloads>,
+    checks: Mutex<Downloads>,
     links: Mutex<Vec<PathBuf>>,
 }
 
@@ -99,10 +100,12 @@ impl Progress {
             .unwrap_or_else(PoisonError::into_inner);
         let paused = paused && !self.cancelled.load(Acquire);
         self.paused.store(paused, Release);
-        self.downloads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_running(!paused && !self.cancelled.load(Acquire));
+        for clock in [&self.downloads, &self.checks] {
+            clock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_running(!paused && !self.cancelled.load(Acquire));
+        }
         if !paused {
             self.resumed.notify_all();
         }
@@ -141,14 +144,24 @@ impl Progress {
     // Hydration runs serially, before the source enters the copy engine.
     // Downloaded ranges are local source data, never bytes written to a target.
     pub(crate) fn begin_download(&self, source: &Path, total: u64) -> Download<'_> {
-        let mut downloads = self
-            .downloads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        debug_assert!(downloads.file.is_none());
-        downloads.file = Some((source.to_owned(), 0, total));
-        downloads.set_running(!self.is_paused() && !self.cancelled.load(Acquire));
-        Download(&self.downloads)
+        self.begin(&self.downloads, source, total)
+    }
+
+    pub(crate) fn begin_check(&self, source: &Path, total: u64) -> Download<'_> {
+        self.begin(&self.checks, source, total)
+    }
+
+    fn begin<'a>(&self, clock: &'a Mutex<Downloads>, source: &Path, total: u64) -> Download<'a> {
+        let mut active = clock.lock().unwrap_or_else(PoisonError::into_inner);
+        debug_assert!(active.file.is_none());
+        active.file = Some((source.to_owned(), 0, total));
+        active.set_running(!self.is_paused() && !self.cancelled.load(Acquire));
+        Download(clock)
+    }
+
+    pub(crate) fn checking(&self) -> (bool, Duration) {
+        let checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
+        (checks.file.is_some(), checks.total_elapsed())
     }
 
     pub(crate) fn download(&self) -> Option<(PathBuf, u64, u64)> {
@@ -164,7 +177,7 @@ impl Progress {
             .downloads
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        downloads.elapsed + downloads.since.map_or(Duration::ZERO, |t| t.elapsed())
+        downloads.total_elapsed()
     }
 
     pub(crate) fn track(&self, source: &Path) -> Option<TrackedFile<'_>> {
@@ -201,6 +214,10 @@ struct Downloads {
 }
 
 impl Downloads {
+    fn total_elapsed(&self) -> Duration {
+        self.elapsed + self.since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+
     fn set_running(&mut self, running: bool) {
         if let Some(since) = self.since.take() {
             self.elapsed += since.elapsed();

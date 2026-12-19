@@ -110,6 +110,7 @@ fn sample() -> Snapshot {
         bytes: 20,
         current_bytes: 10,
         verifying: false,
+        checking: false,
         total_files: 8,
         total_bytes: 100,
         skipped: 1,

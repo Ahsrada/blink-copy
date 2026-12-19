@@ -53,6 +53,7 @@ pub struct Snapshot {
     pub bytes: u64,
     pub current_bytes: u64,
     pub verifying: bool,
+    pub checking: bool,
     pub total_files: u64,
     pub total_bytes: u64,
     pub skipped: u64,
@@ -78,6 +79,7 @@ struct Checks {
     done: u64,
     total: u64,
     active: bool,
+    alone: Duration,
 }
 
 #[derive(Default)]
@@ -118,12 +120,13 @@ impl Meter {
             self.verifying += copying.saturating_sub(self.polled);
         }
         self.polled = copying;
-        let interval = copying.saturating_sub(self.sample_at);
+        let sampling = copying.saturating_sub(checks.alone);
+        let interval = sampling.saturating_sub(self.sample_at);
         if self.running_since.is_some() && interval >= Duration::from_millis(250) {
             // The engine retires in-flight bytes just before publication.
             // A poll between the two counter updates must not underflow.
             self.speed = bytes.saturating_sub(self.sample_bytes) as f64 / interval.as_secs_f64();
-            self.sample_at = copying;
+            self.sample_at = sampling;
             self.sample_bytes = self.sample_bytes.max(bytes);
         }
         let average = if copying.is_zero() {
@@ -180,7 +183,7 @@ impl State {
             next == Status::Running,
             Instant::now(),
             transferred,
-            progress.download_elapsed(),
+            progress.download_elapsed() + progress.checking().1,
         );
         self.status = next;
         if next.is_finished() || next == Status::Cancelling {
@@ -279,6 +282,7 @@ impl Job {
         let download = progress.download();
         let download_elapsed = progress.download_elapsed();
         let verifying = progress.verifying.load(Relaxed) != 0;
+        let (checking, alone) = progress.checking();
         let (elapsed, speed, average_speed, eta) = state.meter.rates(
             Instant::now(),
             bytes.saturating_add(current_bytes),
@@ -288,6 +292,7 @@ impl Job {
                 done: progress.verified_bytes.load(Relaxed),
                 total: progress.verify_bytes.load(Relaxed),
                 active: verifying,
+                alone,
             },
             download_elapsed,
         );
@@ -304,6 +309,7 @@ impl Job {
             bytes,
             current_bytes,
             verifying,
+            checking,
             total_files: progress.total_files.load(Relaxed),
             total_bytes,
             totals_known,
@@ -651,6 +657,7 @@ mod tests {
                 done,
                 total: 400,
                 active,
+                alone: Duration::ZERO,
             };
             let now = start + Duration::from_secs(seconds);
             meter.set_running(true, now, bytes, Duration::ZERO);
@@ -664,6 +671,25 @@ mod tests {
         assert_eq!(eta(3, 200, 200, true), Some(3.));
         assert_eq!(eta(5, 400, 200, false), Some(1.));
         assert_eq!(eta(6, 400, 400, true), None);
+    }
+
+    #[test]
+    fn verification_time_does_not_lower_the_copy_speed() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        meter.set_running(true, start, 0, Duration::ZERO);
+        let mut speed = |seconds, bytes, alone| {
+            let checks = Checks {
+                alone: Duration::from_secs(alone),
+                ..Checks::default()
+            };
+            let now = start + Duration::from_secs(seconds);
+            meter.rates(now, bytes, None, checks, Duration::ZERO).1
+        };
+        assert_eq!(speed(1, 100, 0), 100.);
+        assert_eq!(speed(4, 100, 3), 100.);
+        assert_eq!(speed(5, 200, 3), 100.);
+        assert_eq!(speed(6, 200, 3), 0.);
     }
 
     #[test]

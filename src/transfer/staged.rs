@@ -53,6 +53,9 @@ fn verified(
     staged: Option<&File>,
     state: &Progress,
 ) -> io::Result<verify::VerifiedStreams> {
+    let size = staged
+        .map_or_else(|| target.metadata(), File::metadata)?
+        .len();
     state
         .verifying
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -63,6 +66,7 @@ fn verified(
             .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     };
+    let clock = (size > copy::SMALL_LIMIT).then(|| state.begin_check(source, size));
     let result = match staged {
         Some(file) => verify::verify_pinned(source, target, Some(file), check),
         None => verify::verify_file(source, target, check),
@@ -70,6 +74,7 @@ fn verified(
     state
         .verifying
         .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    drop(clock);
     let streams = result?;
     #[cfg(test)]
     if super::tests::PAUSE_AFTER_VERIFY.take() {

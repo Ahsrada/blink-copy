@@ -518,7 +518,7 @@ pub(super) fn job(
     };
     let rate = if done {
         format!("평균 {}/s", size(s.average_speed as u64))
-    } else if s.status == Status::Running && s.speed > 0. {
+    } else if s.status == Status::Running && s.speed > 0. && !s.checking {
         format!("{}/s", size(s.speed as u64))
     } else {
         String::new()
