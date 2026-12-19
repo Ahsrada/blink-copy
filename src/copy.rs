@@ -142,7 +142,7 @@ pub(crate) fn checked_path(
 struct Item {
     source: PathBuf,
     target: PathBuf,
-    small: bool,
+    len: Option<u64>,
 }
 
 impl Item {
@@ -150,7 +150,7 @@ impl Item {
         Self {
             source,
             target,
-            small: metadata.is_file() && metadata.len() <= SMALL_LIMIT,
+            len: metadata.is_file().then_some(metadata.len()),
         }
     }
 }
@@ -419,7 +419,7 @@ impl Destination {
         let (_guard, info) = pinned;
         state.check()?;
         let item = Item::new(source.to_owned(), target.to_owned(), &info);
-        copy_file(&item, info.len(), state, item.small && self.local_ntfs())
+        copy_file(&item, info.len(), state, self.local_ntfs())
     }
 
     pub(crate) fn copy_contents(&self, directory: Directory, state: &Progress) -> io::Result<()> {
@@ -445,6 +445,14 @@ impl Destination {
         })
     }
 
+    pub(crate) fn pool_limit(&self, source: &Path) -> u64 {
+        if storage::solid_state(&self.path) && storage::solid_state(source) {
+            u64::MAX
+        } else {
+            SMALL_LIMIT
+        }
+    }
+
     fn walk(
         &self,
         roots: Vec<Item>,
@@ -455,6 +463,7 @@ impl Destination {
         let mut roots = roots.into_iter();
         let local_ntfs = self.local_ntfs();
         let (parallel, workers) = self.worker_count(policy);
+        let mut limit = None;
         // The stack outlives the scope, even if enumeration fails midway.
         thread::scope(|scope| {
             let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, workers);
@@ -481,7 +490,12 @@ impl Destination {
                 };
 
                 state.check()?;
-                if (parallel || local_ntfs) && item.small {
+                let pooled = (parallel || local_ntfs)
+                    && item.len.is_some_and(|len| {
+                        len <= SMALL_LIMIT
+                            || len <= *limit.get_or_insert_with(|| self.pool_limit(&item.source))
+                    });
+                if pooled {
                     pipeline.push(item)?;
                     continue;
                 }

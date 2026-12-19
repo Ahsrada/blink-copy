@@ -497,11 +497,12 @@ impl<F: Resolver> Job<'_, F> {
             return Ok(0);
         }
         let parent = roots[0].path.parent().unwrap();
+        let limit = self.destination.pool_limit(&roots[0].path);
         let mut names = std::collections::BTreeSet::new();
         for root in roots {
             if root.source.directory
                 || cloud::in_onedrive(&root.path)
-                || root.bytes > copy::SMALL_LIMIT
+                || root.bytes > limit
                 || root.target.is_some()
                 || root.path.parent() != Some(parent)
                 || !names.insert(copy::Name::of(root.path.file_name().unwrap()))

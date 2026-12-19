@@ -15,15 +15,17 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FindClose, FindFirstStreamW,
-        FindNextStreamW, FindStreamInfoStandard, GetVolumeInformationByHandleW,
-        WIN32_FIND_STREAM_DATA,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_NO_BUFFERING,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard,
+        GetVolumeInformationByHandleW, WIN32_FIND_STREAM_DATA,
     },
     System::SystemServices::FILE_NAMED_STREAMS,
 };
 
-const CHUNK: usize = 256 * 1024;
+const CHUNK: usize = 1024 * 1024;
+
+const PAGE: usize = 4096;
 type Streams = BTreeMap<OsString, u64>;
 
 #[must_use = "Keep verified stream handles alive until source disposition completes"]
@@ -63,14 +65,19 @@ fn mismatch(reason: &str, path: &Path) -> Error {
 }
 
 fn open(path: &Path, directory: bool) -> io::Result<File> {
-    open_checked(path, directory, None)
+    open_checked(path, directory, None, 0)
 }
 
-fn open_checked(path: &Path, directory: bool, source_base: Option<&Path>) -> io::Result<File> {
+fn open_checked(
+    path: &Path,
+    directory: bool,
+    source_base: Option<&Path>,
+    flags: u32,
+) -> io::Result<File> {
     let file = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | flags)
         .open(path)?;
     let meta = file.metadata()?;
     let expected_type = if directory {
@@ -220,7 +227,7 @@ fn validate_base(path: &Path) -> io::Result<()> {
 
 pub(crate) fn ensure_plain_directory(dir: &Path) -> io::Result<()> {
     validate_base(dir)?;
-    let _guard = open_checked(dir, true, Some(dir))?;
+    let _guard = open_checked(dir, true, Some(dir), 0)?;
     if !list(dir, true)?.is_empty() {
         return Err(mismatch(
             "추가 데이터 스트림이 있는 폴더는 검증 복사 또는 병합 이동을 지원하지 않습니다.",
@@ -283,20 +290,38 @@ pub(crate) fn verify_file(
     verify_pinned(source, target, None, check)
 }
 
+pub(crate) fn verify_stored(
+    source: &Path,
+    target: &Path,
+    check: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<VerifiedStreams> {
+    compare(source, target, None, FILE_FLAG_NO_BUFFERING, check)
+}
+
 pub(crate) fn verify_pinned(
     source: &Path,
     target: &Path,
     staged: Option<&File>,
+    check: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<VerifiedStreams> {
+    compare(source, target, staged, 0, check)
+}
+
+fn compare(
+    source: &Path,
+    target: &Path,
+    staged: Option<&File>,
+    flags: u32,
     mut check: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<VerifiedStreams> {
     check(0)?;
     validate_base(source)?;
     validate_base(target)?;
     let mut handles = vec![(
-        open_checked(source, false, Some(source))?,
+        open_checked(source, false, Some(source), 0)?,
         match staged {
             Some(stage) => stage.try_clone()?,
-            None => open(target, false)?,
+            None => open_checked(target, false, None, flags)?,
         },
     )];
     let original = list(source, false)?;
@@ -313,7 +338,10 @@ pub(crate) fn verify_pinned(
     let largest = streams.values().copied().max().unwrap_or_default();
     let capacity = largest.min(CHUNK as u64) as usize;
     let mut left = vec![0; capacity];
-    let mut right = vec![0; capacity];
+    let room = capacity.next_multiple_of(PAGE).max(PAGE);
+    let mut buffer = vec![0; room + PAGE];
+    let start = buffer.as_ptr().align_offset(PAGE);
+    let right = &mut buffer[start..start + room];
     for (name, &size) in &streams {
         check(0)?;
         let path = stream_path(target, name);
@@ -321,24 +349,33 @@ pub(crate) fn verify_pinned(
             &mut handles[0]
         } else {
             let pair = (
-                open_checked(&stream_path(source, name), false, Some(source))?,
-                open(&path, false)?,
+                open_checked(&stream_path(source, name), false, Some(source), 0)?,
+                open_checked(&path, false, None, flags)?,
             );
             handles.push(pair);
             handles.last_mut().unwrap()
         };
         let mut remaining = size;
+        let mut extra = false;
         while remaining > 0 {
             let n = remaining.min(CHUNK as u64) as usize;
             check(n as u64)?;
             a.read_exact(&mut left[..n])?;
-            b.read_exact(&mut right[..n])?;
+            let mut filled = 0;
+            while filled < n {
+                match b.read(&mut right[filled..n.next_multiple_of(PAGE)])? {
+                    0 => return Err(ErrorKind::UnexpectedEof.into()),
+                    read => filled += read,
+                }
+            }
             if left[..n] != right[..n] {
                 return Err(mismatch("원본과 대상의 데이터가 다릅니다.", &path));
             }
+            extra |= filled > n;
             remaining -= n as u64;
         }
-        if a.read(&mut [0])? != 0 || b.read(&mut [0])? != 0 {
+        let aligned = size.is_multiple_of(PAGE as u64);
+        if extra || a.read(&mut [0])? != 0 || aligned && b.read(&mut right[..PAGE])? != 0 {
             return Err(mismatch("검증 중 스트림 크기가 변경되었습니다.", &path));
         }
     }

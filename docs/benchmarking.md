@@ -3,6 +3,23 @@
 > [!IMPORTANT]
 > 측정 도구의 D·E·F 드라이브와 Saetta 경로는 기존 Windows 10 시험기의 구성입니다. 새 PC에서는 [비교 도구](../examples/compare.rs)와 [확장 비교 도구](../examples/matrix.rs)의 경로, 실제 디스크 종류, 쓰기 가능한 시험 폴더와 여유 공간을 먼저 확인하세요. 기본 Windows 11 호환성 검증에는 성능 비교가 필요하지 않습니다.
 
+## 잡종풀
+
+크기가 섞인 대량 파일은 **잡종풀**로 시험합니다. 이름이 무작위인 파일 10,000개를 폴더 40개에 나눈 자료이며, 크기는 1 KiB~40 MiB이고 합계는 2,052,180,343바이트입니다. [생성 도구](../examples/pool.rs)는 항상 같은 이름과 내용을 만듭니다. Git에서 제외되는 `test\pool`에 두고 계속 재사용합니다.
+
+```powershell
+.\rust.cmd cargo build --release --frozen --example pool
+.\target\release\examples\pool.exe test\pool
+```
+
+| 크기 | 파일 수 |
+| --- | ---: |
+| 1~4 KiB | 3,000 |
+| 4~64 KiB | 4,755 |
+| 64 KiB~1 MiB | 2,000 |
+| 1~8 MiB | 220 |
+| 8~40 MiB | 25 |
+
 ## 0.1.6 검증 복사와 볼륨 간 이동
 
 [작업자 수와 버전별 측정](benchmarks/verified-016.md)은 같은 폴더에 64 KiB 파일 10,000개를 만들고 조건당 2회 비교합니다. [빌드 스크립트](../scripts/build-verified.ps1)가 태그와 작업 트리에서 별도 실행 파일을 만듭니다. [측정 스크립트](../scripts/benchmark-verified.ps1)는 원본과 대상이 모두 NTFS일 때만 0.1.4를 실행합니다. 이 비교에는 Saetta나 탐색기 연동이 필요하지 않습니다.

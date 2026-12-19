@@ -63,9 +63,12 @@ pub fn local_ntfs(destination: &Path, guard: &File) -> bool {
 pub fn parallel_small_files(destination: &Path) -> bool {
     match drive(destination) {
         Some((_, DRIVE_REMOVABLE)) => true,
-        Some((letter, DRIVE_FIXED)) => no_seek_penalty(letter),
-        _ => false,
+        _ => solid_state(destination),
     }
+}
+
+pub fn solid_state(path: &Path) -> bool {
+    matches!(drive(path), Some((letter, DRIVE_FIXED)) if no_seek_penalty(letter))
 }
 
 pub fn usb_removable(destination: &Path) -> bool {

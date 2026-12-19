@@ -51,6 +51,7 @@ fn verified(
     source: &Path,
     target: &Path,
     staged: Option<&File>,
+    stored: bool,
     state: &Progress,
 ) -> io::Result<verify::VerifiedStreams> {
     let size = staged
@@ -74,6 +75,7 @@ fn verified(
     };
     let result = match staged {
         Some(file) => verify::verify_pinned(source, target, Some(file), check),
+        None if stored => verify::verify_stored(source, target, check),
         None => verify::verify_file(source, target, check),
     };
     state
@@ -121,7 +123,7 @@ pub(super) fn publish_copy(
                     .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
             }
             file.sync_all()?;
-            let streams = verified(source, &path, Some(&file), state)?;
+            let streams = verified(source, &path, Some(&file), false, state)?;
             return fsops::replace_staged(&file, &path, target, approval, || {
                 let confirmation = file.sync_all().and_then(|()| state.check());
                 streams.recheck(source, target).map_err(|error| {
@@ -131,7 +133,7 @@ pub(super) fn publish_copy(
             });
         }
         let _verified = if verify {
-            Some(verified(source, &path, None, state)?)
+            Some(verified(source, &path, None, false, state)?)
         } else {
             state.check()?;
             None
@@ -211,7 +213,7 @@ impl Removal {
             verify::ensure_plain_directory(&self.source)?;
             win32::discard(&source)
         } else {
-            let _streams = verified(&self.source, &self.target, None, state)?;
+            let _streams = verified(&self.source, &self.target, None, true, state)?;
             win32::discard(&source)
         }
     }

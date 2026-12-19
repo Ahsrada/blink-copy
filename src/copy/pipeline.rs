@@ -1,4 +1,4 @@
-//! Bounded, job-scoped handoff of pinned small files to CopyFile2 workers.
+//! Bounded, job-scoped handoff of pinned files to CopyFile2 workers.
 use super::*;
 #[cfg(test)]
 #[path = "pipeline_tests.rs"]
@@ -19,7 +19,7 @@ fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
         progress.remember_failure(&item.source, &item.target, None, None, e);
     })?;
     let len = metadata.len();
-    if !metadata.is_file() || len > SMALL_LIMIT {
+    if !metadata.is_file() {
         return Err(at(
             &item.source,
             Error::new(ErrorKind::InvalidData, "대기 중 원본이 변경되었습니다."),
@@ -254,7 +254,7 @@ impl Destination {
                     let item = Item {
                         source,
                         target,
-                        small: true,
+                        len: Some(len),
                     };
                     pipe.enqueue(Prepared {
                         item,

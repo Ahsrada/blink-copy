@@ -21,7 +21,7 @@
 | 탐색기 붙여넣기, 드래그와 Cloud Files 시험 | [Windows Sandbox 실행과 판정](explorer-sandbox.md) |
 | 설정에서 수동 업데이트하기 | [사용 방법](guide.md#설정에서-업데이트하기) · [파일 검증과 복구](update.md) |
 | 이동·덮어쓰기·검증·재시도 로직 변경 | [복사·이동 규칙](transfer.md) · [데이터 보호 시험](safety.md) |
-| 성능 비교와 기존 결과 확인 | [벤치마크 실행 조건](benchmarking.md) · [시험 기록과 원자료](benchmarks/README.md) |
+| 성능 비교와 기존 결과 확인 | [벤치마크 실행 조건](benchmarking.md) · [시험 기록과 원자료](benchmarks/README.md) · [선행연구와 적용 후보](research.md) |
 
 ## 과거 설계와 이력
 
