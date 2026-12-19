@@ -95,7 +95,14 @@ unsafe extern "system" fn DllGetClassObject(
     // SAFETY: COM provides the requested CLSID, IID and a writable out pointer.
     unsafe {
         *out = null_mut();
-        if !is(*class, CLASS) {
+        let class = *class;
+        if !is(
+            GUID {
+                data4: CLASS.data4,
+                ..class
+            },
+            CLASS,
+        ) {
             return CLASS_E_CLASSNOTAVAILABLE;
         }
         factory_query(ptr::addr_of!(FACTORY).cast_mut().cast(), id, out)

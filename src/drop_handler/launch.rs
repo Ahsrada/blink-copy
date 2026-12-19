@@ -62,7 +62,7 @@ pub(super) fn registered_app() -> Option<PathBuf> {
     if library != app.with_file_name(registration::DLL) {
         return None;
     }
-    for key in registration::keys(&app).ok()? {
+    for key in registration::current_keys(&app).ok()? {
         let opened = registration::open(HKEY_CURRENT_USER, &key.path).ok()??;
         if !opened.matches(&key).ok()? {
             return None;

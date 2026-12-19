@@ -59,11 +59,13 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
-**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11과 실제 OneDrive 계정은 아직 검증하지 않았다.
+**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. Windows 11의 볼륨 간 이동과 실제 OneDrive 계정은 아직 검증하지 않았다.
 
 ## 남은 작업
 
 ### 1순위 · Windows 11 호환성
+
+**다음에 확인할 한 가지**는 두 번째 NTFS 볼륨에서의 이동이다. [설치 경로 전환 문제](docs/benchmarks/windows-11-014.md#설치-경로-전환-수정)는 수정했다. 키보드, 충돌, 취소와 탐색기 처리 주체는 [호스트 시험 스크립트](scripts/test-host.ps1)로 확인했다. 첫 검증을 진행한 PC는 Windows 11 Home이라 Sandbox가 없고 NTFS 볼륨과 모니터가 하나씩이다. `Routes`와 `Transfers`는 Sandbox를 지원하는 Windows 11 Pro 등에서 실행해야 한다.
 
 - [ ] **탐색기 동작**　위 `Routes` 결과를 아래 표와 비교한다. 파일 결과와 처리 주체를 함께 판정한다. 실패하면 [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 참고한다.
 - [ ] **볼륨과 데이터 보호**　대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.

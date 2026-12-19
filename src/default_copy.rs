@@ -6,7 +6,7 @@ use crate::{
     copy,
     shell::{
         Key, Registry,
-        registration::{DLL, is_app, keys},
+        registration::{DLL, current_keys, is_app},
         registry,
     },
     storage,
@@ -44,7 +44,7 @@ pub(crate) fn enabled() -> io::Result<bool> {
     if !is_app(&exe) {
         return Ok(false);
     }
-    let keys = keys(&exe)?;
+    let keys = current_keys(&exe)?;
     direct::if_unsupported(
         registry::Transaction::begin().and_then(|tx| registered(&tx, &keys)),
         || registered(&direct::Current, &keys),
@@ -53,7 +53,7 @@ pub(crate) fn enabled() -> io::Result<bool> {
 
 pub(crate) fn set_enabled(enabled: bool) -> io::Result<()> {
     let exe = env::current_exe()?;
-    let keys = keys(&exe)?;
+    let keys = current_keys(&exe)?;
     let _library = enabled.then(|| library(&exe)).transpose()?;
     let changed = direct::if_unsupported(
         registry::Transaction::begin().and_then(|tx| apply(tx, &keys, enabled)),

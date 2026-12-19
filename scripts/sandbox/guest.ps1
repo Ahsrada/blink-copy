@@ -101,7 +101,12 @@ function Install-GuestBuild([ValidateSet('BlinkRoute','BlinkUpgrade')][string]$F
     }
     Assert-GuestPaths $exe $guestData
     if ($Suite -in 'Links','Cloud') { return }
-    $clsid = '{A87B7B76-6C8B-4417-A42B-C43D21124497}'
+    $hash = [bigint]::Parse('14695981039346656037')
+    foreach ($byte in [Text.Encoding]::UTF8.GetBytes($exe)) {
+        $hash = (($hash -bxor [bigint]$byte) * [bigint]1099511628211) % [bigint]::Pow(2, 64)
+    }
+    $hex = ([uint64]$hash).ToString('X16')
+    $clsid = "{A87B7B76-6C8B-4417-$($hex.Substring(0,4))-$($hex.Substring(4))}"
     $class = "Software\Classes\CLSID\$clsid"
     $script:registration = [ordered]@{
         $class = @{ '' = 'Blink Copy'; 'BlinkCopy.Owner' = $exe }

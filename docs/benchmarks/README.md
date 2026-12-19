@@ -2,13 +2,14 @@
 
 [현재 계획](../../plans.md) · [벤치마크 실행 조건](../benchmarking.md) · [탐색기 시험 방법](../explorer-sandbox.md) · [버전별 검증](../release.md)
 
-아래 기록은 Windows 10에서 얻었다. 측정할 때의 코드, 파일 구성과 볼륨이 결과마다 다르다. 새 환경의 결과는 기존 파일을 덮어쓰지 않고 별도로 추가한다.
+아래 기록은 별도 표시가 없으면 Windows 10에서 얻었다. 측정할 때의 코드, 파일 구성과 볼륨이 결과마다 다르다. 새 환경의 결과는 기존 파일을 덮어쓰지 않고 별도로 추가한다.
 
 ## 기능과 호환성
 
 | 확인할 내용 | 기록 |
 | --- | --- |
 | 탐색기 자동 시험 | [0.1.4 전체 로그와 Cloud Files](explorer-sandbox-014.txt) · [0.1.3 전체 로그](explorer-sandbox-013.txt) · [시험 결과 해설](../explorer-sandbox.md#014-onedrive-시험) |
+| Windows 11 | [0.1.4 첫 검증과 사용자 확인 절차](windows-11-014.md) |
 | 복사·이동 처리 주체와 실행 취소 | [탐색기 실기](explorer-live.md) · [실행 취소](explorer-undo.md) · [IFileOperation](ifileoperation-copy.md) |
 | 탐색기에서의 표시 지연과 다중 선택 | [지연 시간 원자료](explorer-latency.json) · [파일 1만 개와 폴더 선택](selection-013.md) |
 | 실제 진행 창과 반복 작업 자원 사용량 | [빌드별 측정 조건과 원자료](../archive/release-0.1.0.md#실제-창과-작업-제어) · [메모리와 핸들](../archive/release-0.1.0.md#반복-복사-시-메모리와-핸들) |

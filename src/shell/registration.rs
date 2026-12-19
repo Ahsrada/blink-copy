@@ -7,8 +7,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
     System::Registry::{
-        HKEY, KEY_QUERY_VALUE, KEY_WOW64_64KEY, REG_OPTION_OPEN_LINK, REG_SZ, RegCloseKey,
-        RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_WOW64_64KEY, REG_OPTION_OPEN_LINK, REG_SZ,
+        RegCloseKey, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
     },
 };
 
@@ -19,7 +19,7 @@ pub(crate) struct Key {
     pub(crate) values: Vec<(&'static str, String)>,
 }
 
-pub(crate) const CLSID: &str = "{A87B7B76-6C8B-4417-A42B-C43D21124497}";
+const LEGACY: u64 = 0xa42b_c43d_2112_4497;
 pub(crate) const DLL: &str = "blink_copy_shell.dll";
 
 pub(crate) fn is_app(exe: &Path) -> bool {
@@ -30,18 +30,46 @@ pub(crate) fn is_app(exe: &Path) -> bool {
         && exe.to_str().is_some_and(|s| !s.contains(['"', '\0']))
 }
 
+fn clsid(id: u64) -> String {
+    format!(
+        "{{A87B7B76-6C8B-4417-{:04X}-{:012X}}}",
+        id >> 48,
+        id & 0xffff_ffff_ffff
+    )
+}
+
 pub(crate) fn keys(exe: &Path) -> io::Result<[Key; 4]> {
+    let id = exe
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    keys_for(exe, id)
+}
+
+pub(crate) fn current_keys(exe: &Path) -> io::Result<[Key; 4]> {
+    let legacy = keys_for(exe, LEGACY)?;
+    match open(HKEY_CURRENT_USER, &legacy[0].path)? {
+        Some(key) if key.matches(&legacy[0])? => Ok(legacy),
+        _ => keys(exe),
+    }
+}
+
+fn keys_for(exe: &Path, id: u64) -> io::Result<[Key; 4]> {
     let owner = exe.to_str().filter(|_| is_app(exe)).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "blink-copy.exe 경로를 확인하세요.",
         )
     })?;
-    let class = format!(r"Software\Classes\CLSID\{CLSID}");
+    let clsid = clsid(id);
+    let class = format!(r"Software\Classes\CLSID\{clsid}");
     let handler = |kind: &str| Key {
         path: format!(r"Software\Classes\{kind}\shellex\DragDropHandlers\Ahsrada.BlinkCopy"),
         children: 0,
-        values: vec![("", CLSID.into()), ("BlinkCopy.Owner", owner.into())],
+        values: vec![("", clsid.clone()), ("BlinkCopy.Owner", owner.into())],
     };
     Ok([
         Key {
