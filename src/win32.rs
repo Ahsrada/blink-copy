@@ -19,8 +19,8 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        DuplicateHandle, ERROR_REQUEST_ABORTED, FILETIME, RtlNtStatusToDosError, STATUS_PENDING,
-        WAIT_OBJECT_0,
+        DuplicateHandle, ERROR_REQUEST_ABORTED, FILETIME, GENERIC_READ, GENERIC_WRITE,
+        RtlNtStatusToDosError, STATUS_PENDING, WAIT_OBJECT_0,
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, COPY_FILE_FAIL_IF_EXISTS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
@@ -260,6 +260,29 @@ pub(crate) fn copy_pending<'a>(
     planned: u64,
 ) -> io::Result<(File, Context<'a>)> {
     let (created, context) = stage_with_options(source, target, state, retain, planned, 0)?;
+    Ok((take_staged(target, created)?, context))
+}
+
+pub(crate) fn copy_replacement<'a>(
+    source: &Path,
+    target: &Path,
+    state: &'a Progress,
+    planned: u64,
+) -> io::Result<(File, Context<'a>)> {
+    let (mut created, context) = stage_with_options(source, target, state, false, planned, 0)?;
+    let open = || {
+        let readonly = clear_readonly(&reopen_staged(target, &created.id, FILE_READ_ATTRIBUTES)?)?;
+        let file = reopen_staged(
+            target,
+            &created.id,
+            STAGE_ACCESS | GENERIC_READ | GENERIC_WRITE,
+        );
+        if let Some(readonly) = readonly {
+            readonly.restore()?;
+        }
+        file
+    };
+    created.retained = Some(open().map_err(|e| clean_failed_stage(target, &created.id, e))?);
     Ok((take_staged(target, created)?, context))
 }
 

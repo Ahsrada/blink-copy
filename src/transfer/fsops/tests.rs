@@ -156,6 +156,60 @@ fn failed_install_restores_the_previous_target_by_handle() -> io::Result<()> {
 }
 
 #[test]
+fn failed_final_flush_restores_the_approved_file_and_streams() -> io::Result<()> {
+    let root = Fixture::new()?;
+    let (stage, dst) = root.pair()?;
+    let old_stream = root.0.join("output:extra");
+    fs::write(&old_stream, b"old stream")?;
+    let original = file_id(&dst)?;
+    let approved = verify::pin_replacement(&dst)?;
+    let incoming = file_id(&stage)?;
+    let file = for_rename(&stage, &incoming, false)?;
+    let mut installed = false;
+    let err = replace_staged(&file, &stage, &dst, (&original, &approved), || {
+        assert_eq!(file_id(&dst)?, incoming);
+        assert_eq!(file_id(&root.backup())?, original);
+        installed = true;
+        file.sync_all()
+    })
+    .unwrap_err();
+    assert!(installed);
+    assert!(!preserve_on_error(&err));
+    assert_eq!(file_id(&dst)?, original);
+    assert_eq!(file_id(&stage)?, incoming);
+    assert_eq!(fs::read(&dst)?, b"old");
+    assert_eq!(fs::read(&old_stream)?, b"old stream");
+    assert_eq!(fs::read_dir(&root.0)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn readonly_incoming_replaces_a_writable_target_without_losing_attributes() -> io::Result<()> {
+    let root = Fixture::new()?;
+    let (src, dst) = root.pair()?;
+    let previous = src.metadata()?.permissions();
+    let mut readonly = previous.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&src, readonly)?;
+    let replacement = super::super::staged::publish_copy(
+        &src,
+        &dst,
+        Some((&file_id(&dst)?, &verify::pin_replacement(&dst)?)),
+        &crate::copy::Progress::default(),
+        false,
+        3,
+    );
+    let protected = dst.metadata()?.permissions().readonly();
+    fs::set_permissions(&src, previous.clone())?;
+    fs::set_permissions(&dst, previous)?;
+    assert_eq!(replacement?, file_id(&dst)?);
+    assert!(protected);
+    assert_eq!(fs::read(&dst)?, b"new");
+    assert_eq!(fs::read_dir(&root.0)?.count(), 2);
+    Ok(())
+}
+
+#[test]
 fn a_late_winner_keeps_the_backup_and_the_incoming_file() -> io::Result<()> {
     let root = Fixture::new()?;
     let (src, dst) = root.pair()?;

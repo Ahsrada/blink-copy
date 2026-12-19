@@ -4,9 +4,9 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.5](https://github.com/Ahsrada/blink-copy/releases/download/0.1.5/blink-copy-0.1.5-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.5)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.5/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
+**[Windows x64 다운로드 · 0.1.6](https://github.com/Ahsrada/blink-copy/releases/download/0.1.6/blink-copy-0.1.6-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.6)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.6/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
-**0.1.5**에서는 exFAT 드라이브로 검증 복사하거나 이동할 수 있습니다. 읽기 전용 파일이 든 폴더도 다른 드라이브로 옮길 수 있습니다. [바뀐 점](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선)
+**0.1.6에서는 작은 파일을 검증하며 복사하거나 다른 드라이브로 옮길 때 최대 8개를 동시에 처리합니다.** 덮어쓸 때는 새 파일의 내용과 쓰기 완료를 확인할 때까지 기존 파일을 백업으로 보관합니다. [변경 내역](docs/release.md#016-덮어쓰기-보호와-소형-파일-전송-개선)
 
 [OneDrive에 있는 파일과 폴더](#onedrive에서-복사하기)를 로컬 폴더로 복사할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
 
@@ -62,11 +62,25 @@ OneDrive 항목이 포함된 이동과 OneDrive 폴더로 보내는 작업은 Wi
 - **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다.
 - **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다. 결정하는 동안 같은 작업의 다른 파일을 계속 처리합니다.
 - **파일 내용 검증**　일반 로컬 복사는 설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
+- **덮어쓰기 보호**　파일을 복사해 덮어쓸 때는 검증 설정을 꺼도 원본과 임시 사본을 대조합니다. 교체에 실패하면 기존 파일 복원을 시도합니다. 결과가 불확실하면 백업을 남기고 경로를 알려 줍니다.
 - **드라이브 간 이동**　검증 설정과 관계없이 쓰기 완료를 요청하고 내용을 대조합니다. 원본을 삭제하기 직전에도 원본과 대상의 식별자와 내용을 다시 확인합니다.
+
+## 소형 파일 전송 성능
+
+Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 폴더로 전송했습니다. 아래는 조건별 2회 평균입니다. 이동 시간에는 원본 삭제 직전 재검증과 삭제가 포함됩니다.
+
+| 대상 | 검증 복사 0.1.5 → 0.1.6 | 이동 0.1.5 → 0.1.6 |
+| --- | ---: | ---: |
+| USB exFAT SSD | 91.94초 → **42.86초** | 99.75초 → **49.97초** |
+| 내장 NTFS SSD | 46.70초 → **11.12초** | 50.52초 → **17.17초** |
+
+이 수치는 이름 충돌이 없는 새 파일을 대상으로 측정했습니다. 드라이브와 파일 구성에 따라 결과가 달라집니다. [작업자 수·버전별 측정과 재현 방법](docs/benchmarks/verified-016.md)
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.1.5는 코드 서명이 없는 평가판**입니다. 주요 복사·이동 기능은 Windows 10 22H2와 Windows 11의 로컬 NTFS, exFAT SSD와 NTFS USB에서 검증했습니다. OneDrive 복사는 [Windows Sandbox의 Cloud Files 시험 공급자](docs/explorer-sandbox.md#014-onedrive-시험)로 확인했습니다. Windows 11에서는 PC 한 대로 탐색기의 복사·붙여넣기와 연동 해제를 확인했습니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
+Windows 10·11 x64용입니다. **0.1.6은 코드 서명이 없는 평가판**입니다. 이번 버전의 복사·이동과 덮어쓰기 보호는 Windows 10 22H2에서 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
+
+exFAT로 검증 복사하거나 파일을 복사해 덮어쓸 때, 또는 다른 볼륨에서 exFAT로 이동할 때는 다운로드 출처 표시(`Zone.Identifier`)가 빠집니다. 다른 추가 데이터 스트림이 있으면 전송을 중단하고 원본을 보존합니다.
 
 폴더 안의 정션과 심볼릭 링크는 건너뛰고 끝에 알려 줍니다. 직접 선택한 링크, 지원하지 않는 온라인 전용 파일, 압축 파일 내부와 가상 폴더는 탐색기에서 처리하세요. 폴더의 추가 스트림, 소유권, 접근 권한과 하드링크 관계까지 보존해야 하는 백업에는 적합하지 않습니다. [지원 제한](docs/guide.md#지원-제한) · [데이터 보호 방식](docs/transfer.md)
 

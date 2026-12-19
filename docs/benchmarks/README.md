@@ -17,6 +17,8 @@
 
 ## 복사 성능
 
+- [0.1.6 검증 복사·이동과 작업자 수](verified-016.md)에서 exFAT와 NTFS의 64 KiB 파일 10,000개 측정 결과 및 [회차별 원자료](verified-016.csv)를 확인할 수 있다.
+
 - [7방향 126건의 최초 비교](matrix/README.md)와 [상세 표](matrix/report.md)에는 대용량 파일, 혼합 크기와 폴더 트리 시험이 있다. 당시 USB 단일 파일은 2 GiB였다. 후속 USB 시험의 750 MiB 결과와 구분한다.
 - [소형 파일 회귀](regression.md)와 [HDD 쓰기 완료 대기](hdd-flush.md)에서 기존 기준본과 후속 측정의 차이를 확인할 수 있다.
 - 소형 파일 최적화 기록은 [CopyFile2 기준](copyfile2-baseline.md), [초기 3만 개](copy-30000.md), [1만 개](copy-10000.md), [병렬 처리](copy-parallel.md), [임시 파일 반영](copy-publish.md), [선행 읽기 적용](copy-prefetch.md), [선행 읽기 해제](copy-no-prefetch.md), [USB 핸들 닫기와 동시 쓰기](copy-usb.md) 순이다.

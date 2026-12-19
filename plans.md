@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**다음 작업은 Windows 11 x64에서 탐색기 연동과 데이터 보호를 확인하는 것이다.** 공개 평가판은 [0.1.5](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.5)다. 현재 상태와 우선순위는 이 파일에서 관리한다.
+**0.1.6은 덮어쓰기 안정성과 소형 파일 검증 복사·이동 성능을 개선한다.** 공개 평가판은 [0.1.6](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.6)이다. 현재 상태와 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -57,6 +57,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.3 | Windows Sandbox 자동 시험, 다중 선택 개선, 이름 충돌 대기 중 다른 파일 처리, 덮어쓰기 승인 재검사 | [탐색기 시험](docs/explorer-sandbox.md#013-검증-결과) · [데이터 보호](docs/safety.md) |
 | 0.1.4 | OneDrive 원본 복사, 이미 내려받은 파일 재사용, 다운로드와 복사 진행률 분리, 본문·추가 스트림 필수 검증 | [시험 공급자 결과](docs/explorer-sandbox.md#014-onedrive-시험) · [실행 로그](docs/benchmarks/explorer-sandbox-014.txt) |
 | 0.1.5 | exFAT 검증 복사와 이동, 읽기 전용 항목의 볼륨 간 이동, 폴더 안의 링크 건너뛰기, 이동 시간 단축, 설치 경로 전환 수정 | [검증 기록](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선) · [Windows 11 시험](docs/benchmarks/windows-11-014.md) |
+| 0.1.6 | 복사 기반 덮어쓰기에서 쓰기·검증 완료까지 백업 보존, 소형 파일 검증 복사와 볼륨 간 이동의 복사 단계 병렬화 | [검증 기록](docs/release.md#016-덮어쓰기-보호와-소형-파일-전송-개선) · [작업자 수와 버전별 측정](docs/benchmarks/verified-016.md) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
@@ -69,7 +70,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 [NTFS 볼륨 간 이동](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)은 USB로 확인했다. [설치 경로 전환 문제](docs/benchmarks/windows-11-014.md#설치-경로-전환-수정)는 수정했다. 키보드, 충돌, 취소와 탐색기 처리 주체는 [호스트 시험 스크립트](scripts/test-host.ps1)로 확인했다. 첫 검증을 진행한 PC는 Windows 11 Home이라 Sandbox가 없고 모니터가 하나다. `Routes`와 `Transfers`는 Sandbox를 지원하는 Windows 11 Pro 등에서 실행해야 한다.
 
 - [ ] **탐색기 동작**　위 `Routes` 결과를 아래 표와 비교한다. 파일 결과와 처리 주체를 함께 판정한다. 실패하면 [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 참고한다.
-- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 코드 점검 뒤 빌드는 exFAT와 NTFS USB에서 통과했다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
+- [ ] **볼륨과 데이터 보호**　볼륨 간 이동 코드를 바꾸면 [볼륨 간 시험 스크립트](scripts/test-volumes.ps1)를 실행한다. 0.1.5는 exFAT와 NTFS USB에서 통과했다. 0.1.6은 Windows 11에서 병렬 처리 중 충돌·취소와 원본 보존을 다시 확인한다. 대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
 - [ ] **일반 사용자와 화면**　[GUI 진단](docs/development.md#배포본과-창-진단) 후 사용자에게 일반 권한의 탐색기에서 붙여넣기·왼쪽 드래그·연동 해제, 배율이 다른 모니터 사이의 창 이동, 키보드만으로 설정·충돌·일시정지·취소를 확인할 절차를 전달한다. 실제 결과를 받아 판정한다. 사용자 시험에서는 전용 사본을 사용하고 시작 전 설정으로 복원한다. Sandbox의 등록 방식과 실제 사용자 결과를 구분한다.
 
 | 탐색기에서 확인할 조건 | 기대 결과 |

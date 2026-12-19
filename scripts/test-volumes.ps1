@@ -6,14 +6,18 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\build-paths.ps1"
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-if ($project[0] -eq $Drive[0]) { throw 'Choose a drive other than the project drive.' }
-$name = "volumes-$(Get-Date -Format yyyyMMdd-HHmmss-fff)"
+if ($project.Substring(0, 1) -eq $Drive) { throw 'Choose a drive other than the project drive.' }
+$name = 'volumes-' + [guid]::NewGuid().ToString('N')
 $local = Join-Path $project "test\$name"
 $parent = "${Drive}:\test"
 $remote = Join-Path $parent $name
-$format = (Get-Volume -DriveLetter $Drive).FileSystemType
-$ownsParent = !(Test-Path -LiteralPath $parent)
+$volume = [IO.DriveInfo]::new($Drive)
+if (!$volume.IsReady -or $volume.DriveType -notin 'Fixed','Removable') { throw 'Choose a ready local drive.' }
+$format = $volume.DriveFormat
+$createdParents = [Collections.Generic.List[string]]::new()
+$owner = [guid]::NewGuid().ToString('N')
 $exe = Join-Path $local 'blink-copy.exe'
 $script:failed = 0
 $script:index = 0
@@ -25,10 +29,12 @@ function Invoke-Copy([string[]]$Arguments) {
     $start.RedirectStandardError = $true
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
     $process = [Diagnostics.Process]::Start($start)
-    $message = $process.StandardError.ReadToEndAsync()
-    if (!$process.WaitForExit(60000)) { $process.Kill(); throw "Timed out: $Arguments" }
-    $script:message = $message.Result.Trim()
-    $process.ExitCode
+    try {
+        $message = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(60000)) { $process.Kill(); throw "Timed out: $Arguments" }
+        $script:message = $message.Result.Trim()
+        $process.ExitCode
+    } finally { $process.Dispose() }
 }
 
 function Assert-Case([string]$Label, [hashtable]$Checks) {
@@ -52,12 +58,39 @@ function Get-Hashes([string]$Path) {
 
 function Get-Stages { @(Get-ChildItem -LiteralPath $script:target -Recurse -Force -Filter '.blink-*').Count }
 
+function Assert-VolumePath([string]$Path) {
+    $dir = [IO.DirectoryInfo]::new($Path)
+    if ($dir.Parent) { Assert-VolumePath $dir.Parent.FullName }
+    Assert-OrdinaryDirectory $dir.FullName
+}
+
+function Get-FixtureEntries([string]$Path) {
+    Assert-OrdinaryDirectory $Path
+    foreach ($entry in Get-ChildItem -LiteralPath $Path -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link: $entry" }
+        if ($entry.PSIsContainer) { Get-FixtureEntries $entry.FullName }
+        $entry
+    }
+}
+
+$completed = $false
 try {
-    [void](New-Item -ItemType Directory -Path $local, $remote)
+    foreach ($path in $local, $remote) {
+        $base = Split-Path -LiteralPath $path
+        Assert-VolumePath (Split-Path -LiteralPath $base)
+        if (!(Test-Path -LiteralPath $base)) {
+            [void](New-Item -ItemType Directory -Path $base)
+            $createdParents.Add($base)
+        }
+        Assert-OrdinaryDirectory $base
+        [void](New-Item -ItemType Directory -Path $path)
+        Assert-OrdinaryDirectory $path
+        [void](New-Item -ItemType File -Path "$path\$owner")
+    }
     Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetFullPath($BuildDir, $project)) 'blink-copy.exe') -Destination $exe
     foreach ($route in @("out", $local, $remote), @("back", $remote, $local)) {
         $way, $from, $to = $route
-        foreach ($mode in 'copy --verify --overwrite', 'move --overwrite', 'move --keep-both') {
+        foreach ($mode in 'copy --verify --overwrite', 'copy --overwrite', 'move --overwrite', 'move --keep-both') {
             New-Case $from $to
             [void](New-Item -ItemType Directory -Path "$source\tree\sub", "$target\tree\sub")
             $long = ('긴이름' * 15) + '.bin'
@@ -73,11 +106,14 @@ try {
             $code = Invoke-Copy (@($mode -split ' ') + "$source\a.bin", "$source\$long", "$source\tree", $target)
             $all = @(Get-Hashes $target)
             $expected = if ($mode -like '*overwrite') { 1 } else { 3 }
+            $remaining = @(Get-Hashes $source)
             Assert-Case "$way $mode" @{
                 exit = $code -eq 0
-                content = !@($new | Where-Object { $_ -notin $all })
+                content = $all.Count -eq ($new.Count + $expected) -and !@($new | Where-Object { $_ -notin $all })
                 existing = @($old | Where-Object { $_ -in $all }).Count -eq $expected
-                source = @(Get-Hashes $source).Count -eq $(if ($mode -like 'copy*') { 5 } else { 0 })
+                source = if ($mode -like 'copy*') {
+                    $remaining.Count -eq $new.Count -and !@($new | Where-Object { $_ -notin $remaining })
+                } else { $remaining.Count -eq 0 }
                 stages = (Get-Stages) -eq 0
             }
         }
@@ -92,6 +128,19 @@ try {
             source = !(Test-Path -LiteralPath "$source\tree")
             content = @(Get-Hashes $target).Count -eq 2
             attribute = (Test-Path -LiteralPath "$target\tree\a.txt") -and (Get-Item -LiteralPath "$target\tree\a.txt").IsReadOnly -and !(Get-Item -LiteralPath "$target\tree\b.txt").IsReadOnly
+            stages = (Get-Stages) -eq 0
+        }
+
+        New-Case $from $to
+        [IO.File]::WriteAllText("$source\a.txt", 'read-only replacement')
+        (Get-Item -LiteralPath "$source\a.txt").IsReadOnly = $true
+        [IO.File]::WriteAllText("$target\a.txt", 'old')
+        $code = Invoke-Copy 'move', '--overwrite', "$source\a.txt", $target
+        Assert-Case "$way move --overwrite read-only" @{
+            exit = $code -eq 0
+            source = !(Test-Path -LiteralPath "$source\a.txt")
+            content = (Test-Path -LiteralPath "$target\a.txt") -and [IO.File]::ReadAllText("$target\a.txt") -ceq 'read-only replacement'
+            attribute = (Test-Path -LiteralPath "$target\a.txt") -and (Get-Item -LiteralPath "$target\a.txt").IsReadOnly
             stages = (Get-Stages) -eq 0
         }
     }
@@ -128,15 +177,61 @@ try {
             stages = (Get-Stages) -eq 0
         }
     }
-} finally {
-    foreach ($path in $local, $remote) {
-        if (!(Test-Path -LiteralPath $path)) { continue }
-        foreach ($item in Get-ChildItem -LiteralPath $path -Recurse -Force -Attributes ReadOnly) { $item.Attributes = 'Normal' }
-        foreach ($link in Get-ChildItem -LiteralPath $path -Recurse -Force -Attributes ReparsePoint) { [IO.Directory]::Delete($link.FullName) }
-        Remove-Item -LiteralPath $path -Recurse -Force -Confirm:$false
+    if ($format -eq 'exFAT') {
+        New-Case $local $remote
+        [IO.File]::WriteAllText("$source\a.txt", 'new')
+        Set-Content -LiteralPath "$source\a.txt" -Stream note -Value 'must survive' -NoNewline
+        [IO.File]::WriteAllText("$target\a.txt", 'original')
+        $code = Invoke-Copy 'move', '--overwrite', "$source\a.txt", $target
+        Assert-Case 'out move --overwrite unsupported stream' @{
+            exit = $code -eq 1
+            source = (Test-Path -LiteralPath "$source\a.txt") -and [IO.File]::ReadAllText("$source\a.txt") -ceq 'new'
+            stream = (Get-Content -LiteralPath "$source\a.txt" -Stream note -Raw -ErrorAction SilentlyContinue) -ceq 'must survive'
+            target = (Test-Path -LiteralPath "$target\a.txt") -and [IO.File]::ReadAllText("$target\a.txt") -ceq 'original'
+            stages = (Get-Stages) -eq 0
+        }
+
+        New-Case $local $remote
+        [void](New-Item -ItemType Directory -Path "$source\batch")
+        foreach ($n in 0..39) {
+            [IO.File]::WriteAllText(("$source\batch\f{0:D2}" -f $n), "file $n")
+        }
+        $bad = "$source\batch\f39"
+        Set-Content -LiteralPath $bad -Stream note -Value 'must survive' -NoNewline
+        $before = @(Get-Hashes "$source\batch")
+        $code = Invoke-Copy 'move', "$source\batch", $target
+        $after = @(Get-Hashes "$source\batch")
+        $copied = @(Get-ChildItem -LiteralPath "$target\batch" -Force -File)
+        Assert-Case 'out failed parallel move keeps every source' @{
+            exit = $code -eq 1
+            sources = ($after.Count -eq 40) -and !@($before | Where-Object { $_ -notin $after })
+            stream = (Get-Content -LiteralPath $bad -Stream note -Raw -ErrorAction SilentlyContinue) -ceq 'must survive'
+            target = !(Test-Path -LiteralPath "$target\batch\f39") -and $copied.Count -gt 0 -and !@($copied | Where-Object {
+                (Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath "$source\batch\$($_.Name)").Hash
+            })
+            stages = (Get-Stages) -eq 0
+        }
     }
-    if ($ownsParent -and (Test-Path -LiteralPath $parent) -and !(Get-ChildItem -LiteralPath $parent -Force)) {
-        Remove-Item -LiteralPath $parent -Confirm:$false
+    $completed = $script:failed -eq 0
+} finally {
+    if ($completed) {
+        foreach ($path in $local, $remote) {
+            Assert-VolumePath $path
+            if (!(Test-Path -LiteralPath "$path\$owner" -PathType Leaf)) { throw "Unknown test directory: $path" }
+            $entries = @(Get-FixtureEntries $path)
+            foreach ($item in $entries) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) { $item.Attributes = 'Normal' }
+                if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) }
+                else { [IO.File]::Delete($item.FullName) }
+            }
+            [IO.Directory]::Delete($path, $false)
+        }
+        foreach ($base in $createdParents) {
+            Assert-VolumePath $base
+            if (![IO.Directory]::GetFileSystemEntries($base).Length) { [IO.Directory]::Delete($base, $false) }
+        }
+    } else {
+        Write-Warning "Inspect failed test directories before cleanup: $local, $remote"
     }
 }
 "$format failed=$script:failed"

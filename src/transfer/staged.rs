@@ -47,14 +47,22 @@ fn flush(path: &Path, id: &FileId) -> io::Result<()> {
     writer?.sync_all()
 }
 
-fn verified(source: &Path, target: &Path, state: &Progress) -> io::Result<verify::VerifiedStreams> {
+fn verified(
+    source: &Path,
+    target: &Path,
+    staged: Option<&File>,
+    state: &Progress,
+) -> io::Result<verify::VerifiedStreams> {
     state
         .verifying
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    let result = verify::verify_file(source, target, || state.check());
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let result = match staged {
+        Some(file) => verify::verify_pinned(source, target, Some(file), || state.check()),
+        None => verify::verify_file(source, target, || state.check()),
+    };
     state
         .verifying
-        .store(false, std::sync::atomic::Ordering::Relaxed);
+        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     let streams = result?;
     #[cfg(test)]
     if super::tests::PAUSE_AFTER_VERIFY.take() {
@@ -83,25 +91,37 @@ pub(super) fn publish_copy(
     let nonce = RandomState::new().hash_one(source);
     let path = target.with_file_name(format!(".blink-{nonce:016x}.part"));
     state.check()?;
-    // Reopen the completed stage with read-sharing only after CopyFile2
-    // releases its write access, so another read can check every stream.
-    let (file, pending) = win32::copy_pending(source, &path, state, false, bytes)?;
+    let (file, pending) = if approved.is_some() {
+        win32::copy_replacement(source, &path, state, bytes)?
+    } else {
+        win32::copy_pending(source, &path, state, false, bytes)?
+    };
     let result = (|| {
+        if let Some(approval) = approved {
+            file.sync_all()?;
+            let streams = verified(source, &path, Some(&file), state)?;
+            return fsops::replace_staged(&file, &path, target, approval, || {
+                let confirmation = file.sync_all().and_then(|()| state.check());
+                streams.recheck(source, target).map_err(|error| {
+                    fsops::preserve(format!("교체한 파일 보존  {}  {error}", target.display()))
+                })?;
+                confirmation
+            });
+        }
         let _verified = if verify {
-            Some(verified(source, &path, state)?)
+            Some(verified(source, &path, None, state)?)
         } else {
             state.check()?;
             None
         };
-        fsops::publish_guarded(&file, target, approved)
+        fsops::publish_guarded(&file, target, None)
     })();
     let published = result.map_err(|error| {
         if fsops::preserve_on_error(&error) {
-            return issue(
-                ErrorKind::Other,
-                &path,
-                &format!("반영 상태 확인 필요  {error}"),
-            );
+            return fsops::preserve(format!(
+                "반영 상태 확인 필요  {error}  임시 경로 {}",
+                path.display()
+            ));
         }
         cleanup(&file, &path, error)
     })?;
@@ -169,7 +189,7 @@ impl Removal {
             verify::ensure_plain_directory(&self.source)?;
             win32::discard(&source)
         } else {
-            let _streams = verified(&self.source, &self.target, state)?;
+            let _streams = verified(&self.source, &self.target, None, state)?;
             win32::discard(&source)
         }
     }

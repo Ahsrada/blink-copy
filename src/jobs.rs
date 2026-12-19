@@ -267,7 +267,7 @@ impl Job {
             files: progress.files.load(Relaxed),
             bytes,
             current_bytes,
-            verifying: progress.verifying.load(Relaxed),
+            verifying: progress.verifying.load(Relaxed) != 0,
             total_files: progress.total_files.load(Relaxed),
             total_bytes,
             totals_known,

@@ -278,6 +278,15 @@ impl ReplacementStreams {
 pub(crate) fn verify_file(
     source: &Path,
     target: &Path,
+    check: impl FnMut() -> io::Result<()>,
+) -> io::Result<VerifiedStreams> {
+    verify_pinned(source, target, None, check)
+}
+
+pub(crate) fn verify_pinned(
+    source: &Path,
+    target: &Path,
+    staged: Option<&File>,
     mut check: impl FnMut() -> io::Result<()>,
 ) -> io::Result<VerifiedStreams> {
     check()?;
@@ -285,7 +294,10 @@ pub(crate) fn verify_file(
     validate_base(target)?;
     let mut handles = vec![(
         open_checked(source, false, Some(source))?,
-        open(target, false)?,
+        match staged {
+            Some(stage) => stage.try_clone()?,
+            None => open(target, false)?,
+        },
     )];
     let original = list(source, false)?;
     let mut streams = original.clone();

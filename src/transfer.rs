@@ -10,6 +10,8 @@ pub(crate) use conflicts::{Reply, Resolver};
 pub(crate) mod fsops;
 #[path = "transfer/onedrive.rs"]
 mod onedrive;
+#[path = "transfer/parallel.rs"]
+mod parallel;
 #[cfg(test)]
 #[path = "transfer/selection_tests.rs"]
 mod selection_tests;
@@ -554,19 +556,31 @@ impl<F: Resolver> Job<'_, F> {
 
     fn transfer(&mut self, roots: &[Root]) -> io::Result<()> {
         let first = self.batch(roots)?;
-        let mut roots = roots[first..].iter();
+        let state = self.state;
+        std::thread::scope(|scope| {
+            let mut pool = parallel::Pool::new(scope, state);
+            self.walk(&roots[first..], &mut pool)
+        })
+    }
+
+    fn walk(&mut self, roots: &[Root], pool: &mut parallel::Pool<'_, '_>) -> io::Result<()> {
+        let mut roots = roots.iter();
         let mut stack = Vec::<Frame>::new();
         let mut conflicts = Conflicts::default();
         let mut preserve = HashSet::new();
         let mut directories = Vec::new();
         loop {
             let idle = stack.is_empty() && roots.len() == 0;
+            if idle {
+                pool.drain(self)?;
+            }
             let work = if (stack.is_empty() || !conflicts.directory_next())
                 && let Some(work) = conflicts.next(idle, &self.ask, self.state)?
             {
                 work
             } else if let Some(frame) = stack.last_mut() {
                 let Some(entry) = frame.entries.next() else {
+                    pool.drain(self)?;
                     stack.pop();
                     continue;
                 };
@@ -597,7 +611,7 @@ impl<F: Resolver> Job<'_, F> {
             };
             // A cancellation after the final publication cannot undo it.
             self.state.check()?;
-            let mut frame = match self.transfer_item(work, &mut conflicts, &mut preserve) {
+            let mut frame = match self.transfer_item(work, &mut conflicts, &mut preserve, pool) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => continue,
                 Err(e) => {
@@ -666,6 +680,7 @@ impl<F: Resolver> Job<'_, F> {
         work: Work<'r>,
         conflicts: &mut Conflicts<'r>,
         preserve: &mut HashSet<PathBuf>,
+        pool: &mut parallel::Pool<'_, '_>,
     ) -> io::Result<Option<Frame>> {
         let Work {
             item:
@@ -695,6 +710,15 @@ impl<F: Resolver> Job<'_, F> {
             ));
         }
         let natural = parent.join(src.file_name().ok_or_else(|| Error::other("잘못된 이름"))?);
+        if expected.is_none()
+            && pool.eligible(self, &src, &source)
+            && !pool.overlaps(&src, &natural)
+            && matches!(fs::symlink_metadata(&natural), Err(e) if e.kind() == ErrorKind::NotFound)
+        {
+            pool.push(self, src, natural, source, selection.is_some())?;
+            return Ok(None);
+        }
+        pool.drain(self)?;
         // Neither non-destructive answer depends on the old target still
         // being present. Never grant replacement consent to its successor.
         let mut keep_both = false;

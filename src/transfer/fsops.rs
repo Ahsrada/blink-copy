@@ -76,7 +76,7 @@ pub(crate) fn preserve_on_error(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|e| e.is::<Preserve>())
 }
 
-fn preserve(message: String) -> io::Error {
+pub(super) fn preserve(message: String) -> io::Error {
     io::Error::other(Preserve(message))
 }
 
@@ -135,10 +135,44 @@ pub(super) fn publish_guarded(
     target: &Path,
     approved: Option<(&FileId, &ReplacementStreams)>,
 ) -> io::Result<FileId> {
-    let incoming = handle_id(file)?;
-    let Some((&expected, streams)) = approved else {
+    let Some(approval) = approved else {
         return rename(file, target);
     };
+    replace(file, target, approval, || rename(file, target))
+}
+
+pub(super) fn replace_staged(
+    file: &File,
+    stage: &Path,
+    target: &Path,
+    approval: (&FileId, &ReplacementStreams),
+    confirm: impl FnOnce() -> io::Result<()>,
+) -> io::Result<FileId> {
+    replace(file, target, approval, || {
+        let published = rename(file, target)?;
+        if let Err(error) = confirm() {
+            if preserve_on_error(&error) {
+                return Err(error);
+            }
+            if let Err(rollback) = rename(file, stage) {
+                return Err(preserve(format!(
+                    "교체 확인 실패  {error}  새 파일 회수 실패  {rollback}  대상 {}",
+                    target.display(),
+                )));
+            }
+            return Err(error);
+        }
+        Ok(published)
+    })
+}
+
+fn replace(
+    file: &File,
+    target: &Path,
+    (&expected, streams): (&FileId, &ReplacementStreams),
+    install: impl FnOnce() -> io::Result<FileId>,
+) -> io::Result<FileId> {
+    let incoming = handle_id(file)?;
     if incoming == expected || !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -155,7 +189,7 @@ pub(super) fn publish_guarded(
     rename(&old, &backup)?;
     #[cfg(test)]
     tests::after_backup(target);
-    let published = rename(file, target).map_err(|error| {
+    let published = install().map_err(|error| {
         if preserve_on_error(&error) {
             return preserve(format!("{error}  기존 파일 백업 {}", backup.display()));
         }

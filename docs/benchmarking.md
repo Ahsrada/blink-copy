@@ -1,9 +1,13 @@
-# Saetta와 Blink Copy 비교
+# Blink Copy 성능 비교
 
 > [!IMPORTANT]
 > 측정 도구의 D·E·F 드라이브와 Saetta 경로는 기존 Windows 10 시험기의 구성입니다. 새 PC에서는 [비교 도구](../examples/compare.rs)와 [확장 비교 도구](../examples/matrix.rs)의 경로, 실제 디스크 종류, 쓰기 가능한 시험 폴더와 여유 공간을 먼저 확인하세요. 기본 Windows 11 호환성 검증에는 성능 비교가 필요하지 않습니다.
 
-## 비교 조건과 기존 결과
+## 0.1.6 검증 복사와 볼륨 간 이동
+
+[작업자 수와 버전별 측정](benchmarks/verified-016.md)은 같은 폴더에 64 KiB 파일 10,000개를 만들고 조건당 2회 비교합니다. [빌드 스크립트](../scripts/build-verified.ps1)가 태그와 작업 트리에서 별도 실행 파일을 만듭니다. [측정 스크립트](../scripts/benchmark-verified.ps1)는 원본과 대상이 모두 NTFS일 때만 0.1.4를 실행합니다. 이 비교에는 Saetta나 탐색기 연동이 필요하지 않습니다.
+
+## Saetta 비교 조건과 기존 결과
 
 [7개 방향의 최초 비교 결과](benchmarks/matrix/README.md)에서 Blink 기준본과 Saetta의 복사 126건을 확인할 수 있습니다. [상세 표](benchmarks/matrix/report.md)는 원본 준비와 검증, 복사, 대상 쓰기 완료 대기를 구분합니다. 이 자료의 단일 파일은 USB까지 모두 2 GiB였습니다. [이전 평가판과 기준본의 1만 파일 비교](benchmarks/regression.md)는 별도로 진행했습니다.
 

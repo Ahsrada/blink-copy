@@ -813,60 +813,133 @@ fn native_file_names_remain_distinct_in_a_multi_selection() {
 
 #[test]
 fn a_late_collision_in_a_selection_drains_workers_then_resumes_the_resolver() {
-    let dir = Temp::new();
-    let sources = (0..32)
-        .map(|i| dir.0.join(format!("{i}.bin")))
-        .collect::<Vec<_>>();
-    for (i, path) in sources.iter().enumerate() {
-        fs::write(path, [i as u8]).unwrap();
+    for verify in [false, true] {
+        let dir = Temp::new();
+        let sources = (0..32)
+            .map(|i| dir.0.join(format!("{i}.bin")))
+            .collect::<Vec<_>>();
+        for (i, path) in sources.iter().enumerate() {
+            fs::write(path, [i as u8]).unwrap();
+        }
+        let req = Request {
+            sources,
+            destination: dir.0.join("dest"),
+            operation: Operation::Copy,
+            policy: Policy::Ask,
+            verify,
+        };
+        let state = Progress::default();
+        let destination = copy::Destination::open(&req.destination).unwrap();
+        if verify {
+            fs::write(dir.0.join("1.bin:notes"), b"extra").unwrap();
+        }
+        let roots = plan(&req, &destination.path, &state, None).unwrap();
+        fs::write(req.destination.join("20.bin"), b"existing").unwrap();
+        let mut events = HashSet::new();
+        let mut job = Job {
+            req: &req,
+            state: &state,
+            policy: req.policy,
+            destination: &destination,
+            changed: &mut |change| {
+                let Change::Published { target, .. } = change else {
+                    unreachable!()
+                };
+                assert!(target.exists());
+                assert!(events.insert(target.to_owned()));
+            },
+            ask: |c: &Conflict| {
+                assert!(c.target.ends_with("20.bin"));
+                assert_eq!(state.files.load(Relaxed), 20);
+                Ok(Decision {
+                    action: Policy::Skip,
+                    all: false,
+                })
+            },
+            pending: Vec::new(),
+            published: HashSet::new(),
+        };
+        if verify {
+            std::thread::scope(|scope| {
+                let mut pool = parallel::Pool::new(scope, &state);
+                pool.enable();
+                job.walk(&roots, &mut pool).unwrap();
+            });
+            assert_eq!(
+                fs::read(req.destination.join("1.bin:notes")).unwrap(),
+                b"extra"
+            );
+            assert_eq!(state.verifying.load(Relaxed), 0);
+        } else {
+            let submitted = job.batch(&roots).unwrap();
+            assert_eq!(submitted, 20);
+            job.transfer(&roots[submitted..]).unwrap();
+        }
+        assert_eq!(state.byte_counts(), (31, 0));
+        assert_eq!(state.skipped.load(Relaxed), 1);
+        assert_eq!(events.len(), 31);
+        for i in 0..32 {
+            let data = fs::read(req.destination.join(format!("{i}.bin"))).unwrap();
+            if i == 20 {
+                assert_eq!(data, b"existing");
+            } else {
+                assert_eq!(data, [i]);
+            }
+        }
     }
+}
+
+#[test]
+fn a_racing_target_stops_verified_workers_without_removing_sources() -> io::Result<()> {
+    let dir = Temp::new();
     let req = Request {
-        sources,
+        sources: (0..copy::BATCH_MIN)
+            .map(|i| dir.0.join(format!("{i}.bin")))
+            .collect(),
         destination: dir.0.join("dest"),
-        operation: Operation::Copy,
-        policy: Policy::Ask,
-        verify: false,
+        operation: Operation::Move,
+        policy: Policy::Refuse,
+        verify: true,
     };
+    for path in &req.sources {
+        fs::write(path, b"source")?;
+    }
     let state = Progress::default();
-    let destination = copy::Destination::open(&req.destination).unwrap();
-    let roots = plan(&req, &destination.path, &state, None).unwrap();
-    fs::write(req.destination.join("20.bin"), b"existing").unwrap();
-    let mut events = HashSet::new();
+    let destination = copy::Destination::open(&req.destination)?;
+    let roots = plan(&req, &destination.path, &state, None)?;
     let mut job = Job {
         req: &req,
         state: &state,
         policy: req.policy,
         destination: &destination,
-        changed: &mut |change| {
-            let Change::Published { target, .. } = change else {
-                unreachable!()
-            };
-            assert!(target.exists());
-            assert!(events.insert(target.to_owned()));
-        },
-        ask: |c: &Conflict| {
-            assert!(c.target.ends_with("20.bin"));
-            assert_eq!(state.files.load(Relaxed), 20);
-            Ok(Decision {
-                action: Policy::Skip,
-                all: false,
-            })
-        },
+        ask: |_: &Conflict| unreachable!(),
+        changed: &mut |_| {},
         pending: Vec::new(),
         published: HashSet::new(),
     };
-    let submitted = job.batch(&roots).unwrap();
-    assert_eq!(submitted, 20);
-    job.transfer(&roots[submitted..]).unwrap();
-    assert_eq!(state.byte_counts(), (31, 0));
-    assert_eq!(state.skipped.load(Relaxed), 1);
-    assert_eq!(events.len(), 31);
-    for i in 0..32 {
-        let data = fs::read(req.destination.join(format!("{i}.bin"))).unwrap();
-        if i == 20 {
-            assert_eq!(data, b"existing");
-        } else {
-            assert_eq!(data, [i]);
+    let winner = req.destination.join("0.bin");
+    std::thread::scope(|scope| -> io::Result<()> {
+        let mut pool = parallel::Pool::new(scope, &state);
+        for root in roots {
+            let target = destination.path.join(root.path.file_name().unwrap());
+            pool.push(&mut job, root.path, target, root.source, true)?;
         }
+        fs::write(&winner, b"other")?;
+        assert_eq!(
+            pool.drain(&mut job).unwrap_err().kind(),
+            ErrorKind::AlreadyExists
+        );
+        Ok(())
+    })?;
+    assert_eq!(fs::read(winner)?, b"other");
+    assert_eq!(state.verifying.load(Relaxed), 0);
+    assert_eq!(state.current_bytes.load(Relaxed), 0);
+    assert_eq!(
+        fs::read_dir(&req.destination)?.count(),
+        job.pending.len() + 1
+    );
+    for path in &req.sources {
+        assert_eq!(fs::read(path)?, b"source");
     }
+    Ok(())
 }
