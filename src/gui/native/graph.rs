@@ -62,6 +62,10 @@ impl Plot {
         self.samples.iter().map(|p| p.speed).fold(0., f64::max)
     }
 
+    fn full(&self) -> bool {
+        self.done && self.tip.value >= 995.
+    }
+
     fn settle(&mut self) {
         self.tip = Ease::at(self.position.into());
         self.peak = Ease::at(self.top());
@@ -78,9 +82,10 @@ impl Plot {
     fn step(&mut self, seconds: f64) -> bool {
         let top = self.top();
         let close = top * 0.002;
-        let mut moving = self.tip.step(self.position.into(), seconds, 0.05);
+        let fill = if self.done { seconds * 2. } else { seconds };
+        let mut moving = self.tip.step(self.position.into(), fill, 0.05);
         moving |= self.peak.step(top, seconds, close);
-        moving |= self.glow.step(self.done.into(), seconds, 0.002);
+        moving |= self.glow.step(self.full().into(), seconds, 0.002);
         for (level, sample) in self.levels.iter_mut().zip(&self.samples) {
             moving |= level.step(sample.speed, seconds, close);
         }
@@ -187,6 +192,10 @@ pub(super) fn advance() -> bool {
         }
         moving
     })
+}
+
+pub(super) fn full() -> bool {
+    PLOT.with_borrow(Plot::full)
 }
 
 pub(super) fn ink(colors: Colors) -> u32 {
@@ -571,7 +580,11 @@ mod tests {
         assert!(update(9, &[], Status::Completed, 1000, false, None, true));
         assert_eq!(ink(LIGHT), LIGHT.highlight);
         PLOT.with_borrow_mut(|plot| {
-            let mut before = 0.;
+            while plot.tip.value < 995. {
+                assert_eq!(plot.glow.value, 0.);
+                plot.step(0.01);
+            }
+            let mut before = plot.glow.value;
             for _ in 0..35 {
                 plot.step(0.01);
                 assert!(plot.glow.value > before && plot.glow.value - before < 0.1);

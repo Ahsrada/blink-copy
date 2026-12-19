@@ -4,6 +4,18 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.2.4 완료 표시 시간 조정
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.4)
+
+진행 막대가 다 찬 뒤에 완료 색으로 바뀐다. 약 350ms 동안 전환하고 350ms 유지한 뒤 창을 닫는다. 복사와 이동 코드는 0.2.3과 같다.
+
+자동 시험 200건, 포맷과 Clippy 검사를 통과했다. 배포 EXE로 exFAT·NTFS·FAT32 볼륨 시험, 키보드 시험 4건, 탐색기 시험 8건을 통과했다. 패키징 전 같은 소스의 빌드로 10,000개 파일을 세 번 복사해 막대가 다 찬 뒤 746~766ms에 창이 닫히는 것을 화면에서 측정했다. 밝은 테마의 완료 색, Windows 10, Sandbox, 실제 OneDrive 계정은 이번 배포에서 시험하지 않았다. 코드 서명은 포함하지 않았다.
+
+- EXE SHA-256 `924760691A33728CA34CD7B3FEE37BD8579F5210683FBE7745445F53B0A520BB`
+- DLL SHA-256 `4C97E2B1A8FF68CF2277442580EB04B6F65D89C813B6E29E1DB0678A2053C0D1`
+- ZIP SHA-256 `9D88B00051630A4D9CBB24CFF3E2769D80F3271CECEA4193EA93B4782F25D8CD`
+
 ## 0.2.3 실패와 취소 처리 개선
 
 [배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.3) · [반영 순서](transfer.md#반영-순서)

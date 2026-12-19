@@ -799,6 +799,10 @@ impl Window {
         }
     }
 
+    pub(super) fn bar_settled(&self) -> bool {
+        graph::full() || unsafe { IsIconic(self.hwnd) } != 0
+    }
+
     pub(super) fn refresh_every(&self, milliseconds: u32) {
         unsafe { SetTimer(self.main, TICK, milliseconds, None) };
     }

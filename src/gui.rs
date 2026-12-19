@@ -70,7 +70,7 @@ struct App {
     cut_input: Option<Vec<u16>>,
 }
 
-const COMPLETION_SHOWN: Duration = Duration::from_millis(550);
+const COMPLETION_SHOWN: Duration = Duration::from_millis(700);
 
 fn clean_success(s: &Snapshot) -> bool {
     s.status == Status::Completed && s.skipped == 0 && s.failed == 0 && s.error.is_none()
@@ -597,10 +597,13 @@ impl App {
             self.go(Page::Jobs);
         }
         if !self.standalone && snapshots.first().is_some_and(clean_success) {
-            if self.completed_at.is_none() {
+            let full_at = self.completed_at.get_or_insert_with(|| {
                 self.ui.refresh_every(15);
-            }
-            if self.completed_at.get_or_insert_with(Instant::now).elapsed() >= COMPLETION_SHOWN {
+                Instant::now()
+            });
+            if !self.ui.bar_settled() {
+                *full_at = Instant::now();
+            } else if full_at.elapsed() >= COMPLETION_SHOWN {
                 return Ok(true);
             }
         }

@@ -4,7 +4,7 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.2.3](https://github.com/Ahsrada/blink-copy/releases/download/0.2.3/blink-copy-0.2.3-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.3)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.2.3/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
+**[Windows x64 다운로드 · 0.2.4](https://github.com/Ahsrada/blink-copy/releases/download/0.2.4/blink-copy-0.2.4-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.4)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.2.4/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
 
 진행 창을 최소화해도 작업 표시줄에서 복사·이동 진행률을 확인할 수 있습니다. 다음 작업의 진행 창은 마지막으로 닫은 위치에서 열립니다.
 
@@ -102,7 +102,7 @@ Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.2.3은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. FAT32는 [Windows 11의 가상 디스크](docs/benchmarks/windows-11-020.md)에서 확인했습니다. 실제 OneDrive 계정은 아직 시험하지 않았습니다.
+Windows 10·11 x64용입니다. **0.2.4는 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. FAT32는 [Windows 11의 가상 디스크](docs/benchmarks/windows-11-020.md)에서 확인했습니다. 실제 OneDrive 계정은 아직 시험하지 않았습니다.
 
 exFAT로 검증 복사하거나 파일을 복사해 덮어쓸 때, 또는 다른 볼륨에서 exFAT로 이동할 때는 다운로드 출처 표시(`Zone.Identifier`)가 빠집니다. 다른 추가 데이터 스트림이 있으면 전송을 중단하고 원본을 보존합니다.
 
