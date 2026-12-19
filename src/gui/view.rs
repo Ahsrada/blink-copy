@@ -605,7 +605,10 @@ pub(super) fn job(
     }
     if let Some(error) = &s.error {
         // Keep the exact verbatim path in the exported diagnostic record.
-        let detail = error.replace(r"\\?\UNC\", r"\\").replace(r"\\?\", "");
+        let detail = error
+            .replace(r"\\?\UNC\", r"\\")
+            .replace(r"\\?\", "")
+            .replace('\n', "\r\n");
         ui.text(ErrorText, &detail);
         ui.place(ErrorText, 20, top, 408, 61);
         top += 67;

@@ -1035,20 +1035,13 @@ impl<F: Resolver> Job<'_, F> {
                 let entries = fs::read_dir(src)?;
                 let staged = self
                     .destination
-                    .stage_directory(pin, entries, target, self.state)?;
+                    .stage_directory(src, pin, entries, target, self.state)?;
                 let local_ntfs = self.destination.local_ntfs();
                 loop {
-                    if let Err(error) = self.state.check() {
-                        return Err(staged.finish_error(
-                            win32::RenameError::Failed(error),
-                            target,
-                            self.state,
-                        ));
-                    }
-                    match staged.publish_at(target, local_ntfs, self.state) {
+                    match staged.publish_at(target, local_ntfs) {
                         Ok(dest_id) => {
                             self.published.insert(dest_id);
-                            return Ok(None);
+                            break;
                         }
                         Err(win32::RenameError::Failed(e))
                             if keep_both
@@ -1061,6 +1054,17 @@ impl<F: Resolver> Job<'_, F> {
                         Err(error) => return Err(staged.finish_error(error, target, self.state)),
                     }
                 }
+                let settled = staged.settle(target, self.state);
+                if settled.is_err() {
+                    (self.changed)(Change::Published {
+                        source: src,
+                        target,
+                        directory: true,
+                        replaced: false,
+                        renamed: false,
+                    });
+                }
+                return settled.map(|()| None);
             }
             if moving || synced || self.req.verify {
                 verify::ensure_plain_directory(src)?;
@@ -1198,12 +1202,7 @@ pub(crate) fn run_resolved(
             item.finish(false, state)?;
             removed(item);
         }
-        state.links_result()
+        Ok(())
     })();
-    if let Err(e) = &outcome
-        && e.kind() != ErrorKind::Interrupted
-    {
-        state.failed.fetch_add(1, Relaxed);
-    }
-    outcome
+    state.report(outcome)
 }

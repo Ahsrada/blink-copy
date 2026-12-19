@@ -4,7 +4,7 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.2.2](https://github.com/Ahsrada/blink-copy/releases/download/0.2.2/blink-copy-0.2.2-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.2)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.2.2/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
+**[Windows x64 다운로드 · 0.2.3](https://github.com/Ahsrada/blink-copy/releases/download/0.2.3/blink-copy-0.2.3-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.3)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.2.3/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)　·　[복사 시간 비교](#복사-시간-비교)
 
 진행 창을 최소화해도 작업 표시줄에서 복사·이동 진행률을 확인할 수 있습니다. 다음 작업의 진행 창은 마지막으로 닫은 위치에서 열립니다.
 
@@ -61,7 +61,7 @@ OneDrive 항목이 포함된 이동과 OneDrive 폴더로 보내는 작업은 Wi
 ## 작업 관리와 데이터 보호
 
 - **진행 상황**　속도 그래프와 진행 막대를 한 창에서 확인합니다. **상세 보기**를 펼치면 현재 파일명, 파일별 진행률, 원본과 대상 경로가 표시됩니다.
-- **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다. 새로 만들던 폴더는 지웁니다.
+- **대기열**　복사 중에도 Ctrl+N으로 작업을 추가할 수 있습니다. Ctrl+P로 일시정지하거나 재개합니다. 작업을 취소해도 이미 완료한 항목은 유지됩니다.
 - **이름 충돌**　같은 이름이 있으면 **둘 다 유지**, **건너뛰기**, **덮어쓰기** 중에서 고릅니다. 둘 다 유지하면 새 이름에 번호가 붙습니다. 결정하는 동안 같은 작업의 다른 파일을 계속 처리합니다.
 - **파일 내용 검증**　일반 로컬 복사는 설정에서 **복사 후 파일 내용 검증**을 켜고 저장하면 임시 파일을 최종 이름으로 반영하기 전에 원본과 대조합니다. NTFS의 추가 데이터 스트림도 검사합니다.
 - **덮어쓰기 보호**　파일을 복사해 덮어쓸 때는 검증 설정을 꺼도 원본과 임시 사본을 대조합니다. 교체에 실패하면 기존 파일 복원을 시도합니다. 결과가 불확실하면 백업을 남기고 경로를 알려 줍니다.
@@ -102,7 +102,7 @@ Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.2.2은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. FAT32는 [Windows 11의 가상 디스크](docs/benchmarks/windows-11-020.md)에서 확인했습니다. 실제 OneDrive 계정은 아직 시험하지 않았습니다.
+Windows 10·11 x64용입니다. **0.2.3은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. FAT32는 [Windows 11의 가상 디스크](docs/benchmarks/windows-11-020.md)에서 확인했습니다. 실제 OneDrive 계정은 아직 시험하지 않았습니다.
 
 exFAT로 검증 복사하거나 파일을 복사해 덮어쓸 때, 또는 다른 볼륨에서 exFAT로 이동할 때는 다운로드 출처 표시(`Zone.Identifier`)가 빠집니다. 다른 추가 데이터 스트림이 있으면 전송을 중단하고 원본을 보존합니다.
 

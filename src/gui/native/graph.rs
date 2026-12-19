@@ -52,6 +52,8 @@ struct Plot {
     peak: Ease,
     levels: Vec<Ease>,
     work: Option<(u32, Ease)>,
+    done: bool,
+    glow: Ease,
     frame: Option<Instant>,
 }
 
@@ -69,6 +71,7 @@ impl Plot {
         if let Some((target, shown)) = &mut self.work {
             *shown = Ease::at((*target).into());
         }
+        self.glow = Ease::at(self.done.into());
         self.frame = None;
     }
 
@@ -77,6 +80,7 @@ impl Plot {
         let close = top * 0.002;
         let mut moving = self.tip.step(self.position.into(), seconds, 0.05);
         moving |= self.peak.step(top, seconds, close);
+        moving |= self.glow.step(self.done.into(), seconds, 0.002);
         for (level, sample) in self.levels.iter_mut().zip(&self.samples) {
             moving |= level.step(sample.speed, seconds, close);
         }
@@ -110,6 +114,7 @@ pub(super) fn update(
     position: u32,
     downloading: bool,
     work: Option<u32>,
+    done: bool,
 ) -> bool {
     let note = match status {
         Status::Queued => "작업 시작 대기 중",
@@ -123,6 +128,7 @@ pub(super) fn update(
     PLOT.with_borrow_mut(|plot| {
         let changed = plot.job != job
             || plot.position != position
+            || plot.done != done
             || plot.note != note
             || plot.samples != samples
             || plot.work.map(|(target, _)| target) != work;
@@ -130,6 +136,7 @@ pub(super) fn update(
             return false;
         }
         plot.position = position;
+        plot.done = done;
         plot.note = note;
         plot.work = work.map(|target| {
             let shown = match plot.work {
@@ -182,6 +189,11 @@ pub(super) fn advance() -> bool {
     })
 }
 
+pub(super) fn ink(colors: Colors) -> u32 {
+    let glow = PLOT.with_borrow(|plot| plot.glow.value);
+    mix(colors.highlight, colors.done, glow as f32)
+}
+
 pub(super) fn bars() -> (u32, Option<u32>) {
     PLOT.with_borrow(|plot| {
         let round = |shown: Ease| shown.value.round() as u32;
@@ -210,6 +222,10 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT, colors: Colors) {
         return;
     }
     pixels.resize(count, 0);
+    let plotted = Colors {
+        highlight: ink(colors),
+        ..colors
+    };
     let empty = PLOT.with_borrow(|plot| {
         paint(
             &mut pixels,
@@ -217,7 +233,7 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT, colors: Colors) {
             &plot.shown(),
             plot.peak.value,
             plot.tip.value,
-            colors,
+            plotted,
         );
         plot.samples.is_empty().then_some(plot.note)
     });
@@ -467,9 +483,9 @@ mod tests {
                 speed: 5.,
             },
         ];
-        assert!(update(1, &data, Status::Running, 400, false, None));
-        assert!(update(1, &data, Status::Running, 500, false, None));
-        assert!(!update(1, &data, Status::Running, 500, false, None));
+        assert!(update(1, &data, Status::Running, 400, false, None, false));
+        assert!(update(1, &data, Status::Running, 500, false, None, false));
+        assert!(!update(1, &data, Status::Running, 500, false, None, false));
         for colors in [LIGHT, DARK] {
             for (width, height) in [(408, 80), (510, 100), (612, 120), (816, 160)] {
                 let mut grid = vec![0; width * height];
@@ -514,7 +530,7 @@ mod tests {
                 speed: 100.,
             },
         ];
-        update(1, &samples, Status::Cancelled, 300, false, None);
+        update(1, &samples, Status::Cancelled, 300, false, None, false);
         PLOT.with_borrow(|plot| assert_eq!(plot.samples, &samples[..1]));
     }
 
@@ -524,12 +540,12 @@ mod tests {
             position: 100,
             speed: 10.,
         }];
-        update(7, &data, Status::Running, 100, false, None);
+        update(7, &data, Status::Running, 100, false, None, false);
         data.push(Sample {
             position: 300,
             speed: 40.,
         });
-        update(7, &data, Status::Running, 300, false, None);
+        update(7, &data, Status::Running, 300, false, None, false);
         PLOT.with_borrow_mut(|plot| {
             assert_eq!((plot.tip.value, plot.levels[1].value), (100., 10.));
             let mut before = 100.;
@@ -546,5 +562,24 @@ mod tests {
             assert_eq!(plot.shown(), data);
             assert_eq!(plot.peak.value, 40.);
         });
+    }
+
+    #[test]
+    fn completion_color_fades_in_before_the_window_closes() {
+        update(9, &[], Status::Running, 900, false, None, false);
+        assert_eq!(ink(LIGHT), LIGHT.highlight);
+        assert!(update(9, &[], Status::Completed, 1000, false, None, true));
+        assert_eq!(ink(LIGHT), LIGHT.highlight);
+        PLOT.with_borrow_mut(|plot| {
+            let mut before = 0.;
+            for _ in 0..35 {
+                plot.step(0.01);
+                assert!(plot.glow.value > before && plot.glow.value - before < 0.1);
+                before = plot.glow.value;
+            }
+            assert!(before > 0.95);
+            while plot.step(0.01) {}
+        });
+        assert_eq!(ink(LIGHT), LIGHT.done);
     }
 }

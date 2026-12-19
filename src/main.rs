@@ -43,7 +43,7 @@ const HELP: &str = "Blink Copy — 파일과 폴더 복사·이동
 --skip, --keep-both, --overwrite 중 하나로 충돌 정책을 정합니다. 기본은 중단입니다.
 --overwrite는 파일을 교체하고 같은 이름의 폴더를 병합합니다.
 copy-here는 복사만 허용합니다. paste는 잘라낸 항목을 이동합니다.
-Ctrl+C로 취소하면 이미 완료된 파일은 남습니다. 새로 만들던 폴더는 남지 않습니다.";
+Ctrl+C로 취소하면 이미 완료된 파일은 남습니다.";
 
 static PROGRESS: LazyLock<copy::Progress> = LazyLock::new(copy::Progress::default);
 

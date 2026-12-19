@@ -3,7 +3,7 @@ use super::*;
 #[cfg(test)]
 #[path = "pipeline_tests.rs"]
 mod pipeline_tests;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 
 pub(super) const QUEUE_DEPTH: usize = 64;
 const SERIAL_DEPTH: usize = 4;
@@ -14,7 +14,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
-    if item.direct
+    if item.folder.is_some()
         && let Some(len) = item.len
     {
         return Ok(Prepared {
@@ -274,8 +274,7 @@ impl Destination {
                         source: path,
                         target,
                         len: Some(len),
-                        _guard: None,
-                        direct: false,
+                        folder: None,
                     };
                     pipe.enqueue(Prepared {
                         item,

@@ -175,6 +175,7 @@ struct Colors {
     highlight: u32,
     hover: u32,
     muted: u32,
+    done: u32,
 }
 
 const fn rgb(hex: u32) -> u32 {
@@ -192,6 +193,7 @@ const LIGHT: Colors = Colors {
     highlight: rgb(0x008775),
     hover: rgb(0xe6f3f2),
     muted: rgb(0x53677c),
+    done: rgb(0x1fce74),
 };
 const DARK: Colors = Colors {
     bg: rgb(0x1b2028),
@@ -204,6 +206,7 @@ const DARK: Colors = Colors {
     highlight: rgb(0x43dfc2),
     hover: rgb(0x31434b),
     muted: rgb(0xaabacd),
+    done: rgb(0x9dff8a),
 };
 
 fn system_dark() -> bool {
@@ -785,6 +788,7 @@ impl Window {
             view::position(s),
             s.download.is_some(),
             view::side_work(s),
+            clean_success(s),
         ) {
             unsafe {
                 if graph::start() {
@@ -793,6 +797,10 @@ impl Window {
                 InvalidateRect(self.handle(Id::Graph), null(), 0);
             }
         }
+    }
+
+    pub(super) fn refresh_every(&self, milliseconds: u32) {
+        unsafe { SetTimer(self.main, TICK, milliseconds, None) };
     }
 
     pub(super) fn allow_cancel_one(&mut self, allow: bool) {

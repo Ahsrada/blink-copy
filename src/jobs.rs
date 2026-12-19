@@ -193,16 +193,33 @@ impl State {
     }
 }
 
+fn retry_request(request: &Request, retry: &[Retry]) -> Request {
+    Request {
+        sources: retry.iter().map(|r| r.source.clone()).collect(),
+        destination: retry[0].destination.clone(),
+        policy: if retry.iter().any(Retry::needs_consent) {
+            transfer::Policy::Ask
+        } else {
+            transfer::Policy::Refuse
+        },
+        ..request.clone()
+    }
+}
+
 struct Job {
     id: JobId,
     request: Arc<Request>,
     progress: Progress,
-    retry: Option<Retry>,
+    retry: Vec<Retry>,
     state: Mutex<State>,
 }
 
 impl Job {
-    fn execute(&self, selection: &transfer::Selection, changed: impl FnMut(transfer::Change<'_>)) {
+    fn execute(
+        &self,
+        selection: &transfer::Selection,
+        mut changed: impl FnMut(transfer::Change<'_>),
+    ) {
         {
             let mut state = self.state.lock().unwrap();
             if state.status.is_finished() {
@@ -216,14 +233,21 @@ impl Job {
         // Never hold the state lock across pause, I/O, or a user decision.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.progress.check()?;
-            transfer::run_resolved(
+            if self.retry.len() > 1 {
+                return self.retry_each(&mut changed);
+            }
+            let result = transfer::run_resolved(
                 &self.request,
                 &self.progress,
-                self.retry.as_ref(),
+                self.retry.first(),
                 Some(selection),
                 self,
-                changed,
-            )
+                &mut changed,
+            );
+            if let (Err(error), Some(retry)) = (&result, self.retry.first()) {
+                self.keep_retry(retry, error);
+            }
+            result
         }))
         .unwrap_or_else(|_| {
             Err(io::Error::other(
@@ -231,6 +255,51 @@ impl Job {
             ))
         });
         self.finish(result);
+    }
+
+    fn retry_each(&self, changed: &mut impl FnMut(transfer::Change<'_>)) -> io::Result<()> {
+        let mut failures = Vec::new();
+        let mut result = Ok(());
+        for retry in &self.retry {
+            let request = retry_request(&self.request, std::slice::from_ref(retry));
+            match transfer::run_resolved(
+                &request,
+                &self.progress,
+                Some(retry),
+                None,
+                self,
+                &mut *changed,
+            ) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                    result = Err(error);
+                    break;
+                }
+                Err(error) => {
+                    self.keep_retry(retry, &error);
+                    failures.push(error);
+                }
+            }
+        }
+        let failed = self.progress.failed.load(Relaxed);
+        for error in failures {
+            self.progress.fail(error);
+        }
+        let result = self.progress.report(result);
+        self.progress.failed.store(failed, Relaxed);
+        result
+    }
+
+    fn keep_retry(&self, retry: &Retry, error: &io::Error) {
+        if self.request.operation == transfer::Operation::Copy
+            && !retry.needs_consent()
+            && !matches!(
+                error.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::InvalidData
+            )
+        {
+            self.progress.keep_retry(retry.clone());
+        }
     }
 
     fn finish(&self, result: io::Result<()>) {
@@ -334,7 +403,7 @@ impl Job {
             error: state.error.clone(),
             retryable: state.status == Status::Failed
                 && !state.retried
-                && progress.retry.get().is_some(),
+                && !progress.retry.lock().unwrap().is_empty(),
         }
     }
 }
@@ -398,7 +467,15 @@ impl Queue {
                     if job.progress.cancelled.load(Acquire) {
                         continue;
                     }
-                    let result = transfer::capture(&job.request, &job.progress);
+                    let result = if job.retry.len() > 1 {
+                        let request = Request {
+                            sources: Vec::new(),
+                            ..job.request.as_ref().clone()
+                        };
+                        transfer::capture(&request, &job.progress)
+                    } else {
+                        transfer::capture(&job.request, &job.progress)
+                    };
                     let has_onedrive_source = result.is_ok()
                         && job
                             .request
@@ -444,10 +521,10 @@ impl Queue {
     }
 
     pub fn enqueue(&mut self, request: Request) -> JobId {
-        self.schedule(request, None)
+        self.schedule(request, Vec::new())
     }
 
-    fn schedule(&mut self, request: Request, retry: Option<Retry>) -> JobId {
+    fn schedule(&mut self, request: Request, retry: Vec<Retry>) -> JobId {
         let id = self.jobs.len() as u64 + 1;
         let job = Arc::new(Job {
             id,
@@ -483,18 +560,21 @@ impl Queue {
         if state.status != Status::Failed || state.retried {
             return Err(invalid());
         }
-        let retry = job.progress.retry.get().ok_or_else(invalid)?.clone();
-        let mut request = job.request.as_ref().clone();
-        request.sources = vec![retry.source.clone()];
-        request.destination = retry.destination.clone();
-        request.policy = if retry.needs_consent() {
-            transfer::Policy::Ask
-        } else {
-            transfer::Policy::Refuse
-        };
+        let retry: Vec<_> = job
+            .progress
+            .retry
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect();
+        if retry.is_empty() {
+            return Err(invalid());
+        }
+        let request = retry_request(&job.request, &retry);
         state.retried = true;
         drop(state);
-        Ok(self.schedule(request, Some(retry)))
+        Ok(self.schedule(request, retry))
     }
 
     pub fn set_paused(&self, id: JobId, paused: bool) -> bool {
@@ -1131,36 +1211,43 @@ mod tests {
     }
 
     #[test]
-    fn retry_only_the_locked_leaf_in_a_partly_published_directory() {
+    fn retry_every_locked_file_and_keep_the_ones_still_locked() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = Fixture::new();
         let tree = dir.0.join("tree");
-        fs::create_dir(&tree).unwrap();
+        fs::create_dir_all(tree.join("sub")).unwrap();
         for n in 0..50 {
             fs::write(tree.join(format!("{n:02}")), b"content").unwrap();
         }
-        let lock = File::options()
-            .read(true)
-            .share_mode(0)
-            .open(tree.join("35"))
-            .unwrap();
-        fs::create_dir(dir.0.join("dest/tree")).unwrap();
-        let mut req = dir.request(&["tree"]);
-        req.policy = Policy::Overwrite;
+        fs::write(tree.join("sub/leaf"), b"content").unwrap();
+        let lock = |name: &str| {
+            File::options()
+                .read(true)
+                .share_mode(0)
+                .open(tree.join(name))
+                .unwrap()
+        };
+        let (held, first, nested) = (lock("05"), lock("35"), lock("sub/leaf"));
         let mut queue = test_queue();
-        let id = queue.enqueue(req);
-        let error = wait(&queue, id, Status::Failed);
-        assert!(error.retryable, "{error:?}");
-        drop(lock);
-        let original_count = fs::read_dir(dir.0.join("dest/tree")).unwrap().count();
-        let retried = queue.retry(id).unwrap();
-        let result = wait(&queue, retried, Status::Completed);
-        assert_eq!(result.files, 1);
-        assert_eq!(
-            fs::read_dir(dir.0.join("dest/tree")).unwrap().count(),
-            original_count + 1
-        );
-        assert_eq!(fs::read(dir.0.join("dest/tree/35")).unwrap(), b"content");
+        let id = queue.enqueue(dir.request(&["tree"]));
+        let failed = wait(&queue, id, Status::Failed);
+        assert!(failed.retryable, "{failed:?}");
+        assert_eq!((failed.files, failed.failed), (48, 3), "{failed:?}");
+        drop((first, nested));
+        let id = queue.retry(id).unwrap();
+        let failed = wait(&queue, id, Status::Failed);
+        assert!(failed.retryable, "{failed:?}");
+        assert_eq!((failed.files, failed.failed), (2, 1), "{failed:?}");
+        drop(held);
+        let id = queue.retry(id).unwrap();
+        assert_eq!(wait(&queue, id, Status::Completed).files, 1);
+        for name in ["05", "35", "sub/leaf"] {
+            assert_eq!(
+                fs::read(dir.0.join("dest/tree").join(name)).unwrap(),
+                b"content"
+            );
+        }
+        assert_eq!(fs::read_dir(dir.0.join("dest/tree")).unwrap().count(), 51);
     }
 
     #[test]

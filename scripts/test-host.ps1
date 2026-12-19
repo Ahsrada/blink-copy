@@ -285,6 +285,7 @@ function Test-Route([string]$Exe, [string]$Verb, [bool]$Blink, [string]$Label) {
     $root = "$run\route-$([guid]::NewGuid().ToString('N').Substring(0,8))"
     foreach ($side in 'from','to') { [void](New-Item -ItemType Directory -Path "$root\$side") }
     [IO.File]::WriteAllText("$root\from\route.txt", $Label)
+    [IO.File]::WriteAllBytes("$root\from\fill.bin", [byte[]]::new(256MB))
     [IO.File]::SetCreationTime("$root\from\route.txt", $old)
     Invoke-Paste $root $Verb
     $seen = $false
@@ -297,6 +298,7 @@ function Test-Route([string]$Exe, [string]$Verb, [bool]$Blink, [string]$Label) {
     if ([IO.File]::Exists("$root\from\route.txt") -ne ($Verb -eq 'copy')) { throw "$Label source state mismatch" }
     $kept = [IO.File]::GetCreationTime("$root\to\route.txt") -eq $old
     if ($seen -ne $Blink -or ($Verb -eq 'copy' -and $kept -ne $Blink)) { throw "$Label handled by the wrong engine. process=$seen creation-kept=$kept" }
+    Remove-Item -Path "$root\*\fill.bin"
     Write-Result "PASS $Label process=$seen creation-kept=$kept"
 }
 

@@ -112,11 +112,46 @@ fn locked_pipeline_member_reports_the_cause_and_only_counts_committed_files() {
         );
         assert!(error.to_string().contains("0032.bin"), "{error}");
         let output = dest.join("batch");
-        assert!(!output.try_exists().unwrap());
-        assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
-        assert_eq!(state.files.load(Relaxed), 0);
-        assert_eq!(state.bytes.load(Relaxed), 0);
+        assert!(!output.join("0032.bin").exists());
+        assert_eq!(fs::read_dir(output).unwrap().count(), 63);
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 1);
+        assert_eq!(state.files.load(Relaxed), 63);
+        assert_eq!(state.bytes.load(Relaxed), 63 * 4096);
         assert_eq!(state.current_bytes.load(Relaxed), 0);
+        assert_eq!(state.failed.load(Relaxed), 1);
+    });
+}
+
+#[test]
+fn cancelling_a_folder_publishes_only_complete_files() {
+    with_paths(|source, dest| {
+        let folder = source.with_extension("large");
+        fs::create_dir(&folder).unwrap();
+        let data = vec![7; 8 << 20];
+        for i in 0..32 {
+            fs::write(folder.join(i.to_string()), &data).unwrap();
+        }
+        let state = Progress::default();
+        let error = thread::scope(|scope| {
+            let copying = scope
+                .spawn(|| copy_with_policy(std::slice::from_ref(&folder), dest, &state, |_| true));
+            while !copying.is_finished()
+                && (state.files.load(Relaxed) < 2 || state.current_bytes.load(Relaxed) == 0)
+            {
+                thread::yield_now();
+            }
+            state.cancel();
+            copying.join().unwrap().unwrap_err()
+        });
+        assert_eq!(error.kind(), ErrorKind::Interrupted, "{error}");
+        let files: Vec<_> = fs::read_dir(dest.join(folder.file_name().unwrap()))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert!(files.len() < 32);
+        assert_eq!(files.len() as u64, state.files.load(Relaxed));
+        assert!(files.iter().all(|file| fs::read(file).unwrap() == data));
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 1);
     });
 }
 

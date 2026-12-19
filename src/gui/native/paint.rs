@@ -292,11 +292,12 @@ fn field(hwnd: HWND, dc: HDC, r: RECT, id: Id, c: Colors) {
             }
             Id::Bar => {
                 let (whole, work) = graph::bars();
+                let ink = graph::ink(c);
                 let split = scale(view::BAR_HEIGHT, dpi).min(r.bottom);
-                meter(dc, RECT { bottom: split, ..r }, whole, c.line, c.highlight);
+                meter(dc, RECT { bottom: split, ..r }, whole, c.line, ink);
                 if let Some(v) = work {
                     let track = graph::mix(c.bg, c.line, 0.6);
-                    let fill = graph::mix(c.bg, c.highlight, 0.55);
+                    let fill = graph::mix(c.bg, ink, 0.55);
                     meter(dc, RECT { top: split, ..r }, v, track, fill);
                 }
             }

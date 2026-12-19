@@ -10,7 +10,7 @@ use std::{
     },
     path::{self, Component, Path, PathBuf, Prefix},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread,
@@ -147,14 +147,67 @@ pub(crate) fn checked_path(
     fs::canonicalize(&full).map_err(|e| at(path, e))
 }
 
-struct DirGuard(#[allow(dead_code)] File, #[allow(dead_code)] Option<File>);
+struct DirGuard {
+    _source: File,
+    _target: Option<File>,
+    tree: Arc<Tree>,
+}
+
+struct Tree {
+    source: PathBuf,
+    stage: PathBuf,
+    failures: Mutex<Vec<Failure>>,
+    unclean: AtomicBool,
+}
+
+struct Failure {
+    source: PathBuf,
+    target: PathBuf,
+    error: Error,
+}
+
+impl Tree {
+    fn record(&self, source: &Path, target: &Path, error: Error) -> io::Result<()> {
+        if matches!(
+            error.kind(),
+            ErrorKind::Interrupted | ErrorKind::StorageFull
+        ) || fs::symlink_metadata(&self.source).is_err()
+            || fs::symlink_metadata(&self.stage).is_err()
+        {
+            return Err(error);
+        }
+        self.failures.lock().unwrap().push(Failure {
+            source: source.to_owned(),
+            target: target.strip_prefix(&self.stage).unwrap().to_owned(),
+            error,
+        });
+        Ok(())
+    }
+
+    fn fail(&self, source: &Path, target: &Path, error: Error) -> io::Result<()> {
+        if error.kind() != ErrorKind::AlreadyExists
+            && !matches!(fs::symlink_metadata(target), Err(e) if e.kind() == ErrorKind::NotFound)
+        {
+            self.unclean.store(true, Relaxed);
+            return Err(error);
+        }
+        self.record(source, target, error)
+    }
+}
+
+struct Folder {
+    entries: fs::ReadDir,
+    source: PathBuf,
+    stage: PathBuf,
+    target: PathBuf,
+    guard: Arc<DirGuard>,
+}
 
 struct Item {
     source: PathBuf,
     target: PathBuf,
     len: Option<u64>,
-    _guard: Option<Arc<DirGuard>>,
-    direct: bool,
+    folder: Option<Arc<DirGuard>>,
 }
 
 impl Item {
@@ -163,18 +216,16 @@ impl Item {
             source,
             target,
             len: metadata.is_file().then_some(metadata.len()),
-            _guard: None,
-            direct: false,
+            folder: None,
         }
     }
 
-    fn direct(source: PathBuf, target: PathBuf, len: u64, guard: Arc<DirGuard>) -> Self {
+    fn direct(source: PathBuf, target: PathBuf, len: u64, folder: Arc<DirGuard>) -> Self {
         Self {
             source,
             target,
             len: Some(len),
-            _guard: Some(guard),
-            direct: true,
+            folder: Some(folder),
         }
     }
 }
@@ -333,21 +384,25 @@ fn copy_file(
     state: &Progress,
     local_ntfs: bool,
 ) -> io::Result<()> {
-    if item.direct {
-        let pending = lock(&item.source, expected)
-            .and_then(|guard| {
-                win32::copy_direct(
-                    &item.source,
-                    &item.target,
-                    state,
-                    local_ntfs,
-                    bytes,
-                    Some(guard),
-                )
-            })
-            .map_err(|e| at(&item.source, e))?;
-        pending.commit();
-        return Ok(());
+    if let Some(folder) = &item.folder {
+        let copied = lock(&item.source, expected).and_then(|guard| {
+            win32::copy_direct(
+                &item.source,
+                &item.target,
+                state,
+                local_ntfs,
+                bytes,
+                Some(guard),
+            )
+            .map_err(|e| at(&item.source, e))
+        });
+        return match copied {
+            Ok(pending) => {
+                pending.commit();
+                Ok(())
+            }
+            Err(e) => folder.tree.fail(&item.source, &item.target, e),
+        };
     }
     let parent = item
         .target
@@ -382,14 +437,12 @@ fn copy_file(
 pub(crate) struct StagedDir {
     path: PathBuf,
     guard: File,
-    prior_files: u64,
-    prior_bytes: u64,
+    failures: Vec<Failure>,
+    stopped: Option<Error>,
 }
 
 impl StagedDir {
-    pub(crate) fn create(parent: &Path, seed: &Path, state: &Progress) -> io::Result<Self> {
-        let prior_files = state.files.load(Relaxed);
-        let prior_bytes = state.bytes.load(Relaxed);
+    fn create(parent: &Path, seed: &Path) -> io::Result<Self> {
         let nonce = RandomState::new().hash_one(seed);
         let path = parent.join(format!(".blink-{nonce:016x}.part"));
         fs::create_dir(&path).map_err(|e| at(&path, e))?;
@@ -414,21 +467,15 @@ impl StagedDir {
         Ok(Self {
             path,
             guard,
-            prior_files,
-            prior_bytes,
+            failures: Vec::new(),
+            stopped: None,
         })
-    }
-
-    pub(crate) fn rollback_counts(&self, state: &Progress) {
-        state.files.store(self.prior_files, Relaxed);
-        state.bytes.store(self.prior_bytes, Relaxed);
     }
 
     pub(crate) fn publish_at(
         &self,
         target: &Path,
         local_ntfs: bool,
-        state: &Progress,
     ) -> Result<win32::FileId, win32::RenameError> {
         let deadline = Instant::now() + PUBLISH_WAIT;
         loop {
@@ -448,7 +495,6 @@ impl StagedDir {
                             format!("복사는 끝났지만 다른 프로그램이 사본을 사용 중입니다.  {e}"),
                         )));
                     }
-                    state.check().map_err(win32::RenameError::Failed)?;
                     thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => return Err(e),
@@ -464,8 +510,22 @@ impl StagedDir {
         )
     }
 
-    pub(crate) fn discard(self) -> io::Result<()> {
+    fn discard(self) -> io::Result<()> {
         discard_tree(&self.path, &self.guard)
+    }
+
+    pub(crate) fn settle(self, target: &Path, state: &Progress) -> io::Result<()> {
+        for failure in self.failures {
+            state.remember_failure(
+                &failure.source,
+                &target.join(failure.target),
+                None,
+                None,
+                &failure.error,
+            );
+            state.fail(failure.error);
+        }
+        self.stopped.map_or(Ok(()), Err)
     }
 
     pub(crate) fn finish_error(
@@ -474,26 +534,17 @@ impl StagedDir {
         target: &Path,
         state: &Progress,
     ) -> io::Error {
-        match error {
-            win32::RenameError::Failed(e) if self.is_unmoved() => {
-                self.rollback_counts(state);
-                let path = self.path.clone();
-                if let Err(cleanup) = self.discard() {
-                    return at(
-                        &path,
-                        Error::other(format!("{e} 임시 파일 정리 실패  {cleanup}")),
-                    );
-                }
-                at(target, e)
-            }
-            win32::RenameError::Unconfirmed(e) | win32::RenameError::Failed(e) => at(
-                target,
-                Error::other(format!(
-                    "이름 변경 결과를 확인할 수 없어 파일을 보존했습니다. 임시 경로 {}  {e}",
-                    self.path.display()
-                )),
-            ),
+        for failure in self.failures {
+            state.fail(failure.error);
         }
+        let (win32::RenameError::Unconfirmed(e) | win32::RenameError::Failed(e)) = error;
+        at(
+            target,
+            Error::other(format!(
+                "폴더 이름을 확정하지 못해 복사한 파일을 임시 경로에 보존했습니다. {}  {e}",
+                self.path.display()
+            )),
+        )
     }
 }
 
@@ -579,8 +630,7 @@ fn copy_with_policy(
     state.check()?;
     let dest = Destination::open(destination)?;
     let roots = plan(sources, &dest.path, state)?;
-    dest.walk(roots, state, policy)?;
-    state.links_result()
+    state.report(dest.walk(roots, state, policy))
 }
 
 // One destination per job. Only directory traversal or a batch of planned
@@ -647,12 +697,14 @@ impl Destination {
 
     pub(crate) fn stage_directory(
         &self,
+        source: &Path,
         source_guard: File,
         entries: fs::ReadDir,
         target: &Path,
         state: &Progress,
     ) -> io::Result<StagedDir> {
         self.stage_directory_with_policy(
+            source,
             source_guard,
             entries,
             target,
@@ -661,8 +713,10 @@ impl Destination {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stage_directory_with_policy(
         &self,
+        source: &Path,
         source_guard: File,
         entries: fs::ReadDir,
         target: &Path,
@@ -672,19 +726,32 @@ impl Destination {
         let parent = target
             .parent()
             .ok_or_else(|| at(target, ErrorKind::InvalidInput.into()))?;
-        let staged = StagedDir::create(parent, target, state)?;
-        let result = self.copy_tree(
-            source_guard,
+        let mut staged = StagedDir::create(parent, target)?;
+        let before = state.files.load(Relaxed);
+        let tree = Arc::new(Tree {
+            source: source.to_owned(),
+            stage: staged.path.clone(),
+            failures: Mutex::default(),
+            unclean: AtomicBool::new(false),
+        });
+        let root = Folder {
             entries,
-            staged.path.clone(),
-            target.to_path_buf(),
-            state,
-            policy,
-        );
-        match result {
-            Ok(()) => Ok(staged),
-            Err(error) => {
-                staged.rollback_counts(state);
+            source: source.to_owned(),
+            stage: staged.path.clone(),
+            target: target.to_owned(),
+            guard: Arc::new(DirGuard {
+                _source: source_guard,
+                _target: None,
+                tree: Arc::clone(&tree),
+            }),
+        };
+        let result = self.copy_tree(root, state, policy);
+        staged.failures = std::mem::take(&mut tree.failures.lock().unwrap());
+        if let Err(error) = result {
+            if tree.unclean.load(Relaxed) {
+                return Err(staged.finish_error(win32::RenameError::Failed(error), target, state));
+            }
+            if state.files.load(Relaxed) == before {
                 let path = staged.path.clone();
                 if let Err(cleanup) = staged.discard() {
                     return Err(at(
@@ -692,86 +759,112 @@ impl Destination {
                         Error::other(format!("{error} 임시 파일 정리 실패  {cleanup}")),
                     ));
                 }
-                Err(error)
+                return Err(error);
             }
+            staged.stopped = Some(error);
         }
+        Ok(staged)
+    }
+
+    fn open_folder(
+        &self,
+        source: PathBuf,
+        stage: PathBuf,
+        target: PathBuf,
+        tree: &Arc<Tree>,
+    ) -> io::Result<Folder> {
+        let (source_guard, metadata) = pin(&source, FILE_SHARE_READ)?;
+        if !metadata.is_dir() {
+            return Err(at(&source, Error::from(ErrorKind::NotADirectory)));
+        }
+        if win32::handle_id(&source_guard)? == self.id {
+            return Err(at(
+                &source,
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    "대상 폴더로 되돌아가는 경로입니다.",
+                ),
+            ));
+        }
+        let entries = fs::read_dir(&source).map_err(|e| at(&source, e))?;
+        local_target(&target)?;
+        local_target(&stage)?;
+        fs::create_dir(&stage).map_err(|e| at(&stage, e))?;
+        let target_guard = pin_destination(&stage)?;
+        Ok(Folder {
+            entries,
+            source,
+            stage,
+            target,
+            guard: Arc::new(DirGuard {
+                _source: source_guard,
+                _target: Some(target_guard),
+                tree: Arc::clone(tree),
+            }),
+        })
     }
 
     fn copy_tree(
         &self,
-        source_guard: File,
-        entries: fs::ReadDir,
-        stage_path: PathBuf,
-        final_path: PathBuf,
+        root: Folder,
         state: &Progress,
         policy: impl FnOnce(&Path) -> bool,
     ) -> io::Result<()> {
         let local_ntfs = self.local_ntfs();
         let (parallel, workers) = self.worker_count(policy);
         let mut limit = None;
-        let mut active = VecDeque::new();
-        active.push_back((
-            entries,
-            stage_path,
-            final_path,
-            Arc::new(DirGuard(source_guard, None)),
-        ));
+        let tree = Arc::clone(&root.guard.tree);
+        let mut active = VecDeque::from([root]);
         let mut pending_dirs: VecDeque<(PathBuf, PathBuf, PathBuf)> = VecDeque::new();
         thread::scope(|scope| {
             let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, workers);
             let result = (|| loop {
                 while active.len() < MAX_OPEN_DIRS
-                    && let Some((src_dir, dst_dir, logical_dir)) = pending_dirs.pop_front()
+                    && let Some((source, stage, target)) = pending_dirs.pop_front()
                 {
                     state.check()?;
-                    let (src_guard, metadata) =
-                        pin(&src_dir, FILE_SHARE_READ).inspect_err(|e| {
-                            state.remember_failure(&src_dir, &logical_dir, None, None, e);
-                        })?;
-                    if !metadata.is_dir() {
-                        return Err(at(&src_dir, Error::from(ErrorKind::NotADirectory)));
+                    match self.open_folder(source.clone(), stage.clone(), target, &tree) {
+                        Ok(folder) => active.push_back(folder),
+                        Err(e) => tree.fail(&source, &stage, e)?,
                     }
-                    if win32::handle_id(&src_guard)? == self.id {
-                        return Err(at(
-                            &src_dir,
-                            Error::new(
-                                ErrorKind::InvalidInput,
-                                "대상 폴더로 되돌아가는 경로입니다.",
-                            ),
-                        ));
-                    }
-                    let sub_entries = fs::read_dir(&src_dir).map_err(|e| at(&src_dir, e))?;
-                    local_target(&logical_dir)?;
-                    local_target(&dst_dir)?;
-                    fs::create_dir(&dst_dir).map_err(|e| at(&dst_dir, e))?;
-                    let dst_guard = pin_destination(&dst_dir)?;
-                    active.push_back((
-                        sub_entries,
-                        dst_dir,
-                        logical_dir,
-                        Arc::new(DirGuard(src_guard, Some(dst_guard))),
-                    ));
                 }
-                let Some((mut dir_entries, dest, logical, guard)) = active.pop_front() else {
+                let Some(mut folder) = active.pop_front() else {
                     return pipeline.flush();
                 };
                 let mut paused = false;
-                for entry in dir_entries.by_ref() {
+                for entry in folder.entries.by_ref() {
                     state.check()?;
-                    let entry = entry?;
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(e) => {
+                            tree.record(&folder.source, &folder.stage, at(&folder.source, e))?;
+                            break;
+                        }
+                    };
                     let source = entry.path();
-                    if entry.file_type()?.is_symlink() {
-                        state.skip_link(source);
-                        continue;
-                    }
-                    let metadata = entry.metadata().map_err(|e| at(&source, e))?;
-                    supported(&source, &metadata)?;
                     let name = entry.file_name();
-                    let target = dest.join(&name);
+                    let target = folder.stage.join(&name);
+                    let inspected = entry.file_type().and_then(|kind| {
+                        if kind.is_symlink() {
+                            return Ok(None);
+                        }
+                        let metadata = entry.metadata()?;
+                        supported(&source, &metadata)?;
+                        Ok(Some(metadata))
+                    });
+                    let metadata = match inspected {
+                        Ok(Some(metadata)) => metadata,
+                        Ok(None) => {
+                            state.skip_link(source);
+                            continue;
+                        }
+                        Err(e) => {
+                            tree.record(&source, &target, at(&source, e))?;
+                            continue;
+                        }
+                    };
                     if metadata.is_dir() {
-                        let logical_child = logical.join(&name);
-                        local_target(&logical_child)?;
-                        pending_dirs.push_back((source, target, logical_child));
+                        pending_dirs.push_back((source, target, folder.target.join(&name)));
                         if active.len() + 1 < MAX_OPEN_DIRS {
                             paused = true;
                             break;
@@ -779,7 +872,7 @@ impl Destination {
                         continue;
                     }
                     let len = metadata.len();
-                    let item = Item::direct(source, target, len, Arc::clone(&guard));
+                    let item = Item::direct(source, target, len, Arc::clone(&folder.guard));
                     let pooled = (parallel || local_ntfs)
                         && (len <= SMALL_LIMIT
                             || len <= *limit.get_or_insert_with(|| self.pool_limit(&item.source)));
@@ -794,7 +887,7 @@ impl Destination {
                     break;
                 }
                 if paused {
-                    active.push_back((dir_entries, dest, logical, guard));
+                    active.push_back(folder);
                 }
             })();
             pipeline.finish(result)
@@ -873,24 +966,17 @@ impl Destination {
                     let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
                     local_target(&item.target)?;
                     let staged = self.stage_directory_with_policy(
+                        &item.source,
                         source_guard,
                         entries,
                         &item.target,
                         state,
                         |_| parallel,
                     )?;
-                    let outcome =
-                        state
-                            .check()
-                            .map_err(win32::RenameError::Failed)
-                            .and_then(|()| {
-                                staged
-                                    .publish_at(&item.target, local_ntfs, state)
-                                    .map(|_| ())
-                            });
-                    if let Err(error) = outcome {
+                    if let Err(error) = staged.publish_at(&item.target, local_ntfs) {
                         return Err(staged.finish_error(error, &item.target, state));
                     }
+                    staged.settle(&item.target, state)?;
                 }
                 pipeline.flush()
             })();

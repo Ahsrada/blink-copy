@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "blink-copy"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "miniz_oxide",

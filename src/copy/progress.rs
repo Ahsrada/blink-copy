@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -26,7 +27,7 @@ pub struct Progress {
     pub verifying: AtomicU64,
     pub verified_bytes: AtomicU64,
     pub verify_bytes: AtomicU64,
-    pub(crate) retry: OnceLock<super::retry::Retry>,
+    pub(crate) retry: Mutex<BTreeMap<PathBuf, super::retry::Retry>>,
     paused: AtomicBool,
     pause_lock: Mutex<()>,
     resumed: Condvar,
@@ -34,6 +35,7 @@ pub struct Progress {
     downloads: Mutex<Downloads>,
     checks: Mutex<Downloads>,
     links: Mutex<Vec<PathBuf>>,
+    failures: Mutex<Vec<io::Error>>,
 }
 
 impl Progress {
@@ -44,22 +46,71 @@ impl Progress {
             .push(path);
     }
 
-    pub(crate) fn links_result(&self) -> io::Result<()> {
+    pub(crate) fn fail(&self, error: io::Error) {
+        self.failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(error);
+    }
+
+    pub(crate) fn report(&self, result: io::Result<()>) -> io::Result<()> {
+        let failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
         let links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
-        if links.is_empty() {
-            return Ok(());
+        let listed = failures.len() as u64;
+        let stopped = matches!(&result, Err(e) if e.kind() != io::ErrorKind::Interrupted);
+        let linked = result.is_ok() && listed == 0 && !links.is_empty();
+        self.failed
+            .fetch_add(listed + u64::from(stopped || linked), Relaxed);
+        let kind = match (&result, failures.first()) {
+            (Err(e), _) => e.kind(),
+            (Ok(()), Some(e)) => e.kind(),
+            (Ok(()), None) if links.is_empty() => return Ok(()),
+            _ => io::ErrorKind::Unsupported,
+        };
+        if failures.is_empty() && result.is_err() {
+            return result;
         }
-        let mut message = format!(
-            "나머지 항목은 처리했고 링크 {}개는 원본에 남겼습니다. 필요한 링크는 탐색기에서 처리하세요.",
-            links.len()
-        );
-        for path in links.iter().take(10) {
-            message.push_str(&format!("\n{}", path.display()));
+        let mut parts = Vec::new();
+        if let Err(e) = &result {
+            parts.push(e.to_string());
         }
-        if links.len() > 10 {
-            message.push_str(&format!("\n외 {}개", links.len() - 10));
+        let list = |mut message: String, items: Vec<String>, total: usize| {
+            for item in items {
+                message.push('\n');
+                message.push_str(&item);
+            }
+            if total > 10 {
+                message.push_str(&format!("\n외 {}개", total - 10));
+            }
+            message
+        };
+        if !failures.is_empty() {
+            parts.push(list(
+                format!("{}개 항목을 복사하지 못했습니다.", failures.len()),
+                failures.iter().take(10).map(ToString::to_string).collect(),
+                failures.len(),
+            ));
         }
-        Err(io::Error::new(io::ErrorKind::Unsupported, message))
+        if !links.is_empty() {
+            parts.push(list(
+                format!(
+                    "{}링크 {}개는 원본에 남겼습니다. 필요한 링크는 탐색기에서 처리하세요.",
+                    if linked {
+                        "나머지 항목은 처리했고 "
+                    } else {
+                        ""
+                    },
+                    links.len()
+                ),
+                links
+                    .iter()
+                    .take(10)
+                    .map(|p| p.display().to_string())
+                    .collect(),
+                links.len(),
+            ));
+        }
+        Err(io::Error::new(kind, parts.join("\n")))
     }
 
     // Snapshots and successful promotions share the tracking lock. A GUI tick

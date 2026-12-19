@@ -96,6 +96,14 @@ impl Retry {
 }
 
 impl Progress {
+    pub(crate) fn keep_retry(&self, retry: Retry) {
+        self.retry
+            .lock()
+            .unwrap()
+            .entry(retry.source.clone())
+            .or_insert(retry);
+    }
+
     pub(crate) fn remember_failure(
         &self,
         source: &Path,
@@ -104,16 +112,14 @@ impl Progress {
         approved: Option<FileId>,
         error: &Error,
     ) {
-        if self.retry.get().is_some()
-            || matches!(
-                error.kind(),
-                ErrorKind::Interrupted
-                    | ErrorKind::InvalidInput
-                    | ErrorKind::InvalidData
-                    | ErrorKind::Unsupported
-                    | ErrorKind::AlreadyExists
-            )
-        {
+        if matches!(
+            error.kind(),
+            ErrorKind::Interrupted
+                | ErrorKind::InvalidInput
+                | ErrorKind::InvalidData
+                | ErrorKind::Unsupported
+                | ErrorKind::AlreadyExists
+        ) {
             return;
         }
         let Some(destination) = target.parent() else {
@@ -136,7 +142,7 @@ impl Progress {
         let Ok(parent) = win32::file_id(destination) else {
             return;
         };
-        let _ = self.retry.set(Retry {
+        self.keep_retry(Retry {
             source: source.to_owned(),
             destination: destination.to_owned(),
             before,

@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**현재 배포 버전은 [0.2.2](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.2)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
+**현재 배포 버전은 [0.2.3](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.3)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
 
 [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -63,6 +63,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.2.0 | MIT 라이선스 적용, ZIP 루트에 `LICENSE`와 제3자 고지 `third-party.html`을 넣고 `licenses` 폴더 제거 | [MIT 원문](LICENSE) · [제3자 고지](docs/third-party.md) · [패키지 구성](scripts/package.ps1) |
 | 0.2.1 | 사용 중인 DLL도 로그아웃 없이 업데이트, 검증까지 포함한 남은 시간, 파일별 검증 진행률과 보조 막대, 부드러운 그래프와 얇은 진행 막대 | [배포 기록](docs/release.md#021-업데이트와-진행-창-개선) · [Windows 11 시험](docs/benchmarks/windows-11-020.md#021-배포본) |
 | 0.2.2 | SSD에서 모든 크기의 파일 병렬 복사, 새 폴더를 한 번에 반영, 백신 검사 대기 제거, 이동 원본 삭제 전 디스크에서 재검증 | [배포 기록](docs/release.md#022-복사와-이동-속도-개선) · [측정](docs/research.md) |
+| 0.2.3 | 새 폴더 복사가 일부 실패하거나 취소돼도 완료한 파일 보존, 실패한 파일 한 번에 재시도, 완료 색상 전환 | [배포 기록](docs/release.md#023-실패와-취소-처리-개선) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
