@@ -1,6 +1,6 @@
 # Blink Copy 개발 현황과 Windows 11 인계
 
-**다음 작업은 Windows 11 x64에서 탐색기 연동과 데이터 보호를 확인하는 것이다.** 공개 평가판은 [0.1.4](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)다. [제품 코드 기준 커밋](https://github.com/Ahsrada/blink-copy/commit/7ec97c8ca7f30881d0dcd9d2b02688bb24c795a0) 이후의 인계 문서는 `main`에 있다. 현재 상태와 우선순위는 이 파일에서 관리한다.
+**다음 작업은 Windows 11 x64에서 탐색기 연동과 데이터 보호를 확인하는 것이다.** 공개 평가판은 [0.1.5](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.5)다. 현재 상태와 우선순위는 이 파일에서 관리한다.
 
 [개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
@@ -56,10 +56,11 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 | 0.1.2 | 탐색기에서 같은 볼륨 이동을 Windows에 위임하고 모든 원본이 대상과 다른 볼륨일 때만 이동 인수 | [연동 조건](docs/explorer-integration.md#기본-복사와-이동-전환) |
 | 0.1.3 | Windows Sandbox 자동 시험, 다중 선택 개선, 이름 충돌 대기 중 다른 파일 처리, 덮어쓰기 승인 재검사 | [탐색기 시험](docs/explorer-sandbox.md#013-검증-결과) · [데이터 보호](docs/safety.md) |
 | 0.1.4 | OneDrive 원본 복사, 이미 내려받은 파일 재사용, 다운로드와 복사 진행률 분리, 본문·추가 스트림 필수 검증 | [시험 공급자 결과](docs/explorer-sandbox.md#014-onedrive-시험) · [실행 로그](docs/benchmarks/explorer-sandbox-014.txt) |
+| 0.1.5 | exFAT 검증 복사와 이동, 읽기 전용 항목의 볼륨 간 이동, 폴더 안의 링크 건너뛰기, 이동 시간 단축, 설치 경로 전환 수정 | [검증 기록](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선) · [Windows 11 시험](docs/benchmarks/windows-11-014.md) |
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
-**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. [exFAT](docs/benchmarks/windows-11-014.md#exfat-지원)·[NTFS USB](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)와의 이동도 확인했다. 이어서 [코드 점검에서 찾은 문제](docs/benchmarks/windows-11-014.md#코드-점검-뒤-수정)를 고쳤다. 0.1.4 이후의 변경은 [미배포 기록](docs/release.md#014-이후-변경-미배포)에 있다. FAT32와 실제 OneDrive 계정은 아직 검증하지 않았다.
+**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. [exFAT](docs/benchmarks/windows-11-014.md#exfat-지원)·[NTFS USB](docs/benchmarks/windows-11-014.md#ntfs-볼륨-간-이동)와의 이동도 확인했다. 이어서 [코드 점검에서 찾은 문제](docs/benchmarks/windows-11-014.md#코드-점검-뒤-수정)를 고쳤다. 이 변경은 [0.1.5](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선)에 들어 있다. FAT32와 실제 OneDrive 계정은 아직 검증하지 않았다.
 
 ## 남은 작업
 

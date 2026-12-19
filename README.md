@@ -4,9 +4,11 @@
 
 Blink Copy는 Rust와 Win32로 만든 Windows x64용 파일 복사·이동 프로그램입니다. ZIP을 풀어 바로 실행할 수 있고, 탐색기에 연동하면 기존 붙여넣기와 왼쪽 드래그로 작업을 시작할 수 있습니다. 별도 상주 프로그램이나 키보드 훅을 사용하지 않습니다.
 
-**[Windows x64 다운로드 · 0.1.4](https://github.com/Ahsrada/blink-copy/releases/download/0.1.4/blink-copy-0.1.4-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.4/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
+**[Windows x64 다운로드 · 0.1.5](https://github.com/Ahsrada/blink-copy/releases/download/0.1.5/blink-copy-0.1.5-windows-x64.zip)**　·　[릴리스 노트](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.5)　·　[SHA-256](https://github.com/Ahsrada/blink-copy/releases/download/0.1.5/SHA256SUMS.txt)　·　[사용 설명서](docs/guide.md)
 
-**0.1.4**부터 [OneDrive에 있는 파일과 폴더](#onedrive에서-복사하기)를 로컬 폴더로 복사할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
+**0.1.5**에서는 exFAT 드라이브로 검증 복사하거나 이동할 수 있습니다. 읽기 전용 파일이 든 폴더도 다른 드라이브로 옮길 수 있습니다. [바뀐 점](docs/release.md#015-exfat-지원과-볼륨-간-이동-개선)
+
+[OneDrive에 있는 파일과 폴더](#onedrive에서-복사하기)를 로컬 폴더로 복사할 수 있습니다. PC에 있는 파일은 바로 복사하고, 온라인 전용 파일은 다운로드와 복사 진행률을 따로 보여 줍니다.
 
 ![Blink Copy의 80px 높이 전송 속도 그래프 미리보기](docs/images/progress.png)
 
@@ -64,7 +66,7 @@ OneDrive 항목이 포함된 이동과 OneDrive 폴더로 보내는 작업은 Wi
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.1.4는 코드 서명이 없는 평가판**입니다. 주요 복사·이동 기능은 Windows 10 22H2와 로컬 NTFS에서 검증했습니다. OneDrive 복사는 [Windows Sandbox의 Cloud Files 시험 공급자](docs/explorer-sandbox.md#014-onedrive-시험)로 확인했습니다. 실제 OneDrive 계정과 Windows 11의 탐색기 연동은 추가 확인이 필요합니다.
+Windows 10·11 x64용입니다. **0.1.5는 코드 서명이 없는 평가판**입니다. 주요 복사·이동 기능은 Windows 10 22H2와 Windows 11의 로컬 NTFS, exFAT SSD와 NTFS USB에서 검증했습니다. OneDrive 복사는 [Windows Sandbox의 Cloud Files 시험 공급자](docs/explorer-sandbox.md#014-onedrive-시험)로 확인했습니다. Windows 11에서는 PC 한 대로 탐색기의 복사·붙여넣기와 연동 해제를 확인했습니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
 
 폴더 안의 정션과 심볼릭 링크는 건너뛰고 끝에 알려 줍니다. 직접 선택한 링크, 지원하지 않는 온라인 전용 파일, 압축 파일 내부와 가상 폴더는 탐색기에서 처리하세요. 폴더의 추가 스트림, 소유권, 접근 권한과 하드링크 관계까지 보존해야 하는 백업에는 적합하지 않습니다. [지원 제한](docs/guide.md#지원-제한) · [데이터 보호 방식](docs/transfer.md)
 
