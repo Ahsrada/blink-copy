@@ -156,21 +156,6 @@ fn failed_install_restores_the_previous_target_by_handle() -> io::Result<()> {
 }
 
 #[test]
-fn unexpected_identity_after_a_successful_rename_requires_preservation() -> io::Result<()> {
-    let root = Fixture::new()?;
-    let (src, old) = root.pair()?;
-    let target = root.0.join("published");
-    let file = for_rename(&src, &file_id(&src)?, false)?;
-    // Simulate a filesystem that reports a different file index after renaming.
-    let error = rename(&file, file_id(&old)?, &target).unwrap_err();
-    assert!(preserve_on_error(&error));
-    drop(file);
-    assert_eq!(fs::read(&target)?, b"new");
-    assert_eq!(fs::read(&old)?, b"old");
-    Ok(())
-}
-
-#[test]
 fn a_late_winner_keeps_the_backup_and_the_incoming_file() -> io::Result<()> {
     let root = Fixture::new()?;
     let (src, dst) = root.pair()?;

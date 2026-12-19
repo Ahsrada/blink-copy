@@ -8,16 +8,19 @@ use std::{
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
     },
     path::{Component, Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_HANDLE_EOF, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FindClose, FindFirstStreamW, FindNextStreamW,
-        FindStreamInfoStandard, WIN32_FIND_STREAM_DATA,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FindClose, FindFirstStreamW,
+        FindNextStreamW, FindStreamInfoStandard, GetVolumeInformationByHandleW,
+        WIN32_FIND_STREAM_DATA,
     },
+    System::SystemServices::FILE_NAMED_STREAMS,
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -25,14 +28,15 @@ type Streams = BTreeMap<OsString, u64>;
 
 #[must_use = "Keep verified stream handles alive until source disposition completes"]
 pub(crate) struct VerifiedStreams {
-    streams: Streams,
+    source: Streams,
+    target: Streams,
     _handles: Vec<(File, File)>,
 }
 
 impl VerifiedStreams {
     // Sharing protects open streams but cannot prevent a new name appearing.
     pub(crate) fn recheck(&self, source: &Path, target: &Path) -> io::Result<()> {
-        if self.streams != list(target, false)? || self.streams != list(source, false)? {
+        if self.target != list(target, false)? || self.source != list(source, false)? {
             return Err(mismatch(
                 "검증 중 데이터 스트림 구성이 변경되었습니다.",
                 source,
@@ -112,6 +116,42 @@ fn stream_name(raw: &[u16]) -> io::Result<OsString> {
     })
 }
 
+pub(crate) fn named_streams(file: &File) -> io::Result<bool> {
+    let mut flags = 0;
+    // SAFETY: the file stays open and flags is writable for the whole call.
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        )
+    } == 0
+    {
+        return Err(Error::last_os_error());
+    }
+    Ok(flags & FILE_NAMED_STREAMS != 0)
+}
+
+fn storable(mut streams: Streams, source: &Path) -> io::Result<Streams> {
+    streams.retain(|name, _| !name.eq_ignore_ascii_case(":Zone.Identifier:$DATA"));
+    if let Some(name) = streams.keys().find(|name| !name.is_empty()) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            format!(
+                "대상 드라이브에 저장할 수 없는 추가 데이터가 있어 중단했습니다. NTFS 드라이브를 사용하세요. {}{}",
+                source.display(),
+                name.display()
+            ),
+        ));
+    }
+    Ok(streams)
+}
+
 fn list(path: &Path, directory: bool) -> io::Result<Streams> {
     let mut streams = Streams::new();
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -128,10 +168,21 @@ fn list(path: &Path, directory: bool) -> io::Result<Streams> {
     };
     if handle == INVALID_HANDLE_VALUE {
         let error = Error::last_os_error();
-        // An ordinary NTFS directory has no default stream. Unsupported or
-        // ambiguous enumeration is an error, even if both volumes reject it.
+        // An ordinary NTFS directory has no default stream.
         if directory && error.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) {
             return Ok(streams);
+        }
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            let file = File::options()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            if !named_streams(&file)? {
+                if !directory {
+                    streams.insert(OsString::new(), file.metadata()?.len());
+                }
+                return Ok(streams);
+            }
         }
         return Err(error);
     }
@@ -236,7 +287,11 @@ pub(crate) fn verify_file(
         open_checked(source, false, Some(source))?,
         open(target, false)?,
     )];
-    let streams = list(source, false)?;
+    let original = list(source, false)?;
+    let mut streams = original.clone();
+    if streams.len() > 1 && !named_streams(&handles[0].1)? {
+        streams = storable(streams, source)?;
+    }
     if streams != list(target, false)? {
         return Err(mismatch(
             "원본과 대상의 스트림 이름 또는 크기가 다릅니다.",
@@ -276,7 +331,8 @@ pub(crate) fn verify_file(
         }
     }
     let verified = VerifiedStreams {
-        streams,
+        source: original,
+        target: streams,
         _handles: handles,
     };
     check()?;
@@ -452,6 +508,22 @@ mod tests {
         assert!(verify_file(&source, &target, || Ok(())).is_err());
         File::options().write(true).open(source)?;
         Ok(())
+    }
+
+    #[test]
+    fn only_the_download_mark_may_be_dropped() {
+        let mut streams =
+            Streams::from([(OsString::new(), 4), (":Zone.Identifier:$DATA".into(), 26)]);
+        let path = Path::new(r"C:\a");
+        assert_eq!(
+            storable(streams.clone(), path).unwrap(),
+            Streams::from([(OsString::new(), 4)])
+        );
+        streams.insert(":notes:$DATA".into(), 1);
+        assert_eq!(
+            storable(streams, path).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
     }
 
     #[test]

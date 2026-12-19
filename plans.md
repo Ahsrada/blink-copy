@@ -59,7 +59,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 소형 파일은 [대상 장치 판정](src/storage.rs)에 따라 [작업자](src/copy.rs)를 재사용한다. 기존 시험기에서 HDD 1개, SSD 8개, USB 이동식 NTFS 32개였다. 대기열 크기를 제한하고 선행 읽기는 끈 상태다.
 
-**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. Windows 11의 볼륨 간 이동과 실제 OneDrive 계정은 아직 검증하지 않았다.
+**기존 검증 범위**는 Windows 10 22H2 빌드 19045.6456과 로컬 NTFS다. 0.1.4에서 디버그·릴리스 각각 187건 통과, 환경별 9건 기본 제외, D·E 볼륨 간 시험 3건 별도 통과, Sandbox 전체 `PASS`를 기록했다. 수치는 당시 비교 기준이다. Windows 11에서는 [자동 시험과 GUI 진단](docs/benchmarks/windows-11-014.md), 탐색기의 같은 볼륨 복사와 연동 해제까지 확인했다. [exFAT 드라이브와의 이동](docs/benchmarks/windows-11-014.md#exfat-지원)도 확인했다. Windows 11의 NTFS 볼륨 간 이동, FAT32와 실제 OneDrive 계정은 아직 검증하지 않았다.
 
 ## 남은 작업
 

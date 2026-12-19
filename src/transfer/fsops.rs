@@ -80,18 +80,21 @@ fn preserve(message: String) -> io::Error {
     io::Error::other(Preserve(message))
 }
 
-fn rename(file: &File, id: FileId, target: &Path) -> io::Result<()> {
+fn rename(file: &File, target: &Path) -> io::Result<FileId> {
+    let id = handle_id(file)?;
     // The handle denies removal, so a completed rename must still name this
     // object. Never infer success solely from a path after an API error.
     let result = publish_absolute(file, target);
     let observed = file_id(target);
     match (&result, &observed) {
-        (Ok(()), Ok(actual)) if *actual == id => return Ok(()),
-        (Err(_), Ok(actual)) if *actual != id && handle_id(file).ok() == Some(id) => return result,
+        (Ok(()), Ok(actual)) if handle_id(file).ok() == Some(*actual) => return Ok(*actual),
+        (Err(_), Ok(actual)) if *actual != id && handle_id(file).ok() == Some(id) => {
+            return Err(result.unwrap_err());
+        }
         (Err(_), Err(e))
             if e.kind() == io::ErrorKind::NotFound && handle_id(file).ok() == Some(id) =>
         {
-            return result;
+            return Err(result.unwrap_err());
         }
         _ => {}
     }
@@ -124,17 +127,17 @@ pub(crate) fn publish(file: &File, target: &Path, approved: Option<&FileId>) -> 
     let streams = approved
         .map(|_| verify::pin_replacement(target))
         .transpose()?;
-    publish_guarded(file, target, approved.zip(streams.as_ref()))
+    publish_guarded(file, target, approved.zip(streams.as_ref())).map(|_| ())
 }
 
 pub(super) fn publish_guarded(
     file: &File,
     target: &Path,
     approved: Option<(&FileId, &ReplacementStreams)>,
-) -> io::Result<()> {
+) -> io::Result<FileId> {
     let incoming = handle_id(file)?;
     let Some((&expected, streams)) = approved else {
-        return rename(file, incoming, target);
+        return rename(file, target);
     };
     if incoming == expected || !file.metadata()?.is_file() {
         return Err(io::Error::new(
@@ -149,28 +152,26 @@ pub(super) fn publish_guarded(
     let backup = target.with_file_name(format!(".blink-{nonce:016x}.bak"));
     // These two renames are not atomic as a pair. Every rename, including
     // rollback, refuses to overwrite any file created during the gap.
-    rename(&old, expected, &backup)?;
+    rename(&old, &backup)?;
     #[cfg(test)]
     tests::after_backup(target);
-    if let Err(error) = rename(file, incoming, target) {
+    let published = rename(file, target).map_err(|error| {
         if preserve_on_error(&error) {
-            return Err(preserve(format!(
-                "{error}  기존 파일 백업 {}",
-                backup.display()
-            )));
+            return preserve(format!("{error}  기존 파일 백업 {}", backup.display()));
         }
-        if let Err(restore) = rename(&old, expected, target) {
-            return Err(preserve(format!(
+        if let Err(restore) = rename(&old, target) {
+            return preserve(format!(
                 "교체 실패  {error}  복원 실패  {restore}  대상 {}  백업 {}",
                 target.display(),
                 backup.display(),
-            )));
+            ));
         }
-        return Err(error);
-    }
+        error
+    })?;
     streams
         .recheck(&backup)
         .and_then(|()| delete_verified(&old))
+        .map(|()| published)
         .map_err(|error| {
             preserve(format!(
                 "대상 반영 완료  {}  기존 파일 백업을 지우지 못했습니다. {}  {error}",

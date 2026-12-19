@@ -911,8 +911,9 @@ impl<F: Resolver> Job<'_, F> {
             };
             let handle = fsops::for_rename(src, &id, meta.is_dir())?;
             self.state.check()?;
-            fsops::publish_guarded(&handle, target, approval.map(Approval::file).transpose()?)?;
-            self.published.insert(id);
+            let published =
+                fsops::publish_guarded(&handle, target, approval.map(Approval::file).transpose()?)?;
+            self.published.insert(published);
             self.state.files.fetch_add(files, Relaxed);
             self.state.bytes.fetch_add(bytes, Relaxed);
             return Ok(None);

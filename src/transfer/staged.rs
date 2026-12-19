@@ -20,25 +20,27 @@ fn cleanup(file: &File, path: &Path, error: Error) -> Error {
     }
 }
 
+fn flush(path: &Path, id: &FileId) -> io::Result<()> {
+    let writer = File::options()
+        .write(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if win32::handle_id(&writer)? != *id {
+        return Err(issue(
+            ErrorKind::InvalidData,
+            path,
+            "파일이 교체되었습니다.",
+        ));
+    }
+    writer.sync_all()
+}
+
 fn flush_for_move(file: File, path: &Path, id: &FileId) -> io::Result<File> {
     // The normal copy handle has metadata and delete rights only. Re-check
     // identity after both open transitions. Never flush or delete a substitute.
     drop(file);
-    let flush = (|| {
-        let writer = File::options()
-            .write(true)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        if win32::handle_id(&writer)? != *id {
-            return Err(issue(
-                ErrorKind::InvalidData,
-                path,
-                "임시 파일이 교체되었습니다.",
-            ));
-        }
-        writer.sync_all()
-    })();
+    let flushed = flush(path, id);
     let guard = fsops::for_rename(path, id, false).map_err(|e| {
         issue(
             e.kind(),
@@ -46,7 +48,7 @@ fn flush_for_move(file: File, path: &Path, id: &FileId) -> io::Result<File> {
             &format!("임시 파일 확인 실패로 원본 보존  {e}"),
         )
     })?;
-    if let Err(e) = flush {
+    if let Err(e) = flushed {
         return Err(cleanup(&guard, path, e));
     }
     Ok(guard)
@@ -105,18 +107,18 @@ pub(super) fn publish_copy(
         };
         fsops::publish_guarded(&file, target, approved)
     })();
-    if let Err(error) = result {
+    let published = result.map_err(|error| {
         if fsops::preserve_on_error(&error) {
-            return Err(issue(
+            return issue(
                 ErrorKind::Other,
                 &path,
                 &format!("반영 상태 확인 필요  {error}"),
-            ));
+            );
         }
-        return Err(cleanup(&file, &path, error));
-    }
+        cleanup(&file, &path, error)
+    })?;
     pending.commit();
-    Ok(id)
+    Ok(published)
 }
 
 pub(super) struct Removal {
@@ -161,7 +163,12 @@ impl Removal {
         state.check()?;
         let _parents =
             super::pin_parents([self.source.parent().unwrap(), self.target.parent().unwrap()])?;
-        let (target, meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
+        let (mut target, mut meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
+        if !self.dir && !verify::named_streams(&target)? {
+            drop(target);
+            flush(&self.target, &self.target_id)?;
+            (target, meta) = copy::pin(&self.target, FILE_SHARE_READ)?;
+        }
         if win32::handle_id(&target)? != self.target_id || meta.is_dir() != self.dir {
             return Err(issue(
                 ErrorKind::InvalidData,
