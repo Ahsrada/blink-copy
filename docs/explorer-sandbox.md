@@ -29,7 +29,7 @@
 - [게스트 스크립트](../scripts/sandbox/guest.ps1)는 시험 계정과 경로, 실행 ID를 검사한다. 기본 복사 명령으로 실제 사용자 등록 4개를 검증한다. 게스트의 상승된 탐색기가 사용자별 COM 등록을 무시할 수 있어 검증된 값만 게스트 시스템 범위에도 복제한다. 해제 직후에는 DLL이 아직 로드된 상태에서 Windows 복사와 실행 취소 복귀를 확인한다. 같은 빌드를 다른 폴더에도 풀어 새 DLL 경로가 적용되는지 확인한다. 충돌 창을 연 프로세스의 실제 EXE 경로도 확인한다.
 - [입력 도구](../scripts/sandbox/explorer.ps1)는 폴더·선택·포커스를 확인하고 게스트에만 입력한다. 탐색기 작업 직전 Windows 이동 기록을 만든다. Ctrl+Z 한 번으로 어느 파일이 돌아오는지, Blink 프로세스 시작 이벤트와 파일 결과를 함께 검사한다. 1만 개 시험은 프로세스 수와 파일 결과로 판정한다.
 - [볼륨 간 시험](../scripts/sandbox/extra-transfers.ps1)은 게스트의 로컬 폴더와 결과 폴더의 볼륨 ID가 다르고 재분석 지점이 없을 때만 실행한다. 결과 폴더 아래 새 시험 사본을 남긴다. 별도 디스크 생성이나 포맷은 하지 않는다.
-- 시작·종료 대기와 별도로 게스트 제한 시간은 기본 300초다. `-TimeoutSeconds`로 변경할 수 있다. 종료 후 `result\history.log`와 `result\status.txt`가 남는다. `PASS`는 전체 통과, `PASS_WITH_SKIPS`는 일부 생략이며 `-RequireAll`을 지정하면 생략도 실패로 처리한다. 오류나 시간 초과는 실패다. 입력을 바꿔 재사용하지 말고 새 실행을 시작한다.
+- 시작·종료 대기와 별도로 게스트 제한 시간은 기본 300초다. `-TimeoutSeconds`로 변경할 수 있다. 종료 후 `result\history.log`와 `result\status.txt`가 남는다. `PASS`는 선택한 범위 통과, `PASS_WITH_SKIPS`는 일부 생략이며 `-RequireAll`을 지정하면 생략도 실패로 처리한다. 오류나 시간 초과는 실패다. 입력을 바꿔 재사용하지 말고 새 실행을 시작한다.
 
 ## Windows 11에서 실패를 분류하는 순서
 
@@ -38,7 +38,7 @@
 3. **처리 주체**　`-Suite Routes`로 한정해 EXE 실행 수, 등록 경로와 파일 결과를 대조한다. [기본 명령 ID 1·2](explorer-integration.md#기본-복사와-이동-전환)는 Windows 10 관찰값이다. 알 수 없는 명령을 기본 복사로 간주하지 않는다. `-Suite Large`는 Windows에 위임해도 파일 대조가 통과할 수 있으므로 `route=`와 `Blink launches=`를 함께 남긴다.
 4. **환경별 생략**　`-Suite Transfers`에서 별도 볼륨이 준비되지 않거나 Cloud Files 필터를 사용할 수 없으면 해당 로그와 조건을 남긴다. 게스트에서의 등록과 공급자 시험만으로 일반 사용자 권한의 Windows 11 연동 또는 실계정 동기화 확인을 완료 처리하지 않는다.
 
-실패한 범위만 재현한 뒤 수정을 확인할 수 있다. 전체 결과를 남길 때는 [인계 절차](../plans.md)에 따라 기본 `All`로 다시 실행한다.
+실패한 범위만 재현하고 확인한다. [Windows 11 첫 검증](../plans.md)은 아래처럼 `Routes`를 선택한다. 전체 범위가 필요할 때만 `All`을 실행한다.
 
 ```powershell
 .\scripts\test-explorer.ps1 -Suite Routes -RequireAll -TimeoutSeconds 480

@@ -2,11 +2,11 @@
 
 **다음 작업은 Windows 11 x64에서 탐색기 연동과 데이터 보호를 확인하는 것이다.** 공개 평가판은 [0.1.4](https://github.com/Ahsrada/blink-copy/releases/tag/0.1.4)다. [제품 코드 기준 커밋](https://github.com/Ahsrada/blink-copy/commit/7ec97c8ca7f30881d0dcd9d2b02688bb24c795a0) 이후의 인계 문서는 `main`에 있다. 현재 상태와 우선순위는 이 파일에서 관리한다.
 
-[사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
+[개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
 ## Windows 11 에이전트 시작 지시
 
-> GitHub 원본 저장소의 `main`에서 시작한다. 아래 1순위 항목을 순서대로 확인하고, 문제가 생기면 최소 재현과 회귀 시험을 먼저 확보한다. 시험 도구의 실패와 제품 오류를 구분한다. CLI와 스크립트로 가능한 검증은 직접 수행한다. 실제 사용자 조작이 필요한 항목만 시험 환경, 조작 순서와 기대 결과를 정리해 요청한다. 결과와 남은 문제를 이 문서에 반영한다.
+> GitHub 원본 저장소의 `main`에서 시작한다. 루트의 [AGENTS.md](AGENTS.md)를 읽고 [연동 코드](src/drop_handler.rs)와 [실행 경로](src/drop_handler/launch.rs)를 먼저 확인한다. Windows 11에서 아직 확인하지 못한 동작만 좁혀서 검증한다. 시험 도구의 실패와 제품 오류를 구분한다. CLI와 스크립트로 가능한 검증은 직접 수행한다. 실제 사용자 조작이 필요한 항목만 시험 환경, 조작 순서와 기대 결과를 정리해 요청한다. 결과와 남은 문제를 이 문서에 반영한다.
 
 ### 1. 새 PC에서 원본 저장소 받기
 
@@ -35,20 +35,17 @@ Test-Path "$env:SystemRoot\System32\WindowsSandbox.exe"
 .\rust.cmd cargo fetch --locked
 .\rust.cmd rustc -Vv
 .\rust.cmd rustc --print sysroot
-.\rust.cmd cargo fmt --all -- --check
-.\rust.cmd cargo clippy --frozen --all-targets --all-features -- -D warnings
-.\rust.cmd cargo test --frozen --all-targets --all-features
-.\rust.cmd cargo test --release --frozen --all-targets --all-features
-.\scripts\test-explorer.ps1 -PrepareOnly
 ```
 
-`sysroot`는 이 저장소의 `.tools\rustup` 아래, 호스트는 `x86_64-pc-windows-gnu`여야 한다. `-PrepareOnly`는 빌드와 설정 검사까지만 수행한다. Windows Sandbox를 사용할 수 있고 다른 Sandbox가 열려 있지 않을 때 다음 명령으로 실제 게스트 시험을 실행한다.
+`sysroot`는 이 저장소의 `.tools\rustup` 아래, 호스트는 `x86_64-pc-windows-gnu`여야 한다. 첫 검증은 Windows 버전에 따라 달라질 수 있는 붙여넣기·드래그와 연동 해제에 집중한다. Windows Sandbox를 사용할 수 있고 다른 Sandbox가 열려 있지 않으면 다음 명령으로 빌드와 해당 시험을 한 번에 진행한다.
 
 ```powershell
-.\scripts\test-explorer.ps1 -RequireAll -TimeoutSeconds 480
+.\scripts\test-explorer.ps1 -Suite Routes -RequireAll -TimeoutSeconds 480
 ```
 
-실행 결과는 `target\explorer-tests\<실행 폴더>\result`에 남는다. `status.txt`의 `PASS`, `history.log`의 `END PASS`, 실행기의 정상 종료를 함께 확인한다. 생략이나 시간 초과가 있으면 원인과 재시험 방법을 기록한다. Sandbox가 없으면 [GUI 진단과 패키지 검사](docs/development.md#배포본과-창-진단)를 계속한다. 호스트에서 게스트 스크립트를 직접 실행하거나 기본 복사 설정을 변경하지 않는다.
+실행 결과는 `target\explorer-tests\<실행 폴더>\result`에 남는다. `status.txt`의 `PASS`, `history.log`의 `END PASS`, 실행기의 정상 종료를 함께 확인한다. `Routes`의 결과는 해당 범위에만 적용한다.
+
+Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로 빌드와 설정까지만 확인하고 탐색기 실기 시험은 미실행으로 기록한다. 호스트에서 게스트 스크립트를 직접 실행하거나 기본 복사 설정을 변경하지 않는다.
 
 ## 구현 및 검증 현황
 
@@ -68,9 +65,8 @@ Test-Path "$env:SystemRoot\System32\WindowsSandbox.exe"
 
 ### 1순위 · Windows 11 호환성
 
-- [ ] **빌드와 자동 시험**　위 명령의 결과와 생략 사유를 남긴다. [패키지](scripts/package.ps1)를 만들고 새 ZIP의 EXE·DLL 해시와 이번 게스트가 실행한 두 파일의 해시를 대조한다.
-- [ ] **탐색기 동작**　아래 표에 따라 파일 결과와 처리 주체를 함께 판정한다. 1만 개 선택은 전수 대조 결과와 실제 Blink 실행 횟수를 각각 기록한다. [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 따른다.
-- [ ] **볼륨과 데이터 보호**　새 PC의 실제 볼륨 구성을 확인하고 [조건에 맞는 시험](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)만 진행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
+- [ ] **탐색기 동작**　위 `Routes` 결과를 아래 표와 비교한다. 파일 결과와 처리 주체를 함께 판정한다. 실패하면 [Windows 11 진단 순서](docs/explorer-sandbox.md#windows-11에서-실패를-분류하는-순서)를 참고한다.
+- [ ] **볼륨과 데이터 보호**　대상과 다른 볼륨으로 이동하는 경우는 `-Suite Transfers`로 확인한다. 실제 디스크에서만 재현되는 문제는 [볼륨과 경로 조건](docs/explorer-sandbox.md#두-볼륨을-사용하는-별도-시험)을 확인하고 필요한 항목만 실행한다. 충돌 대기·취소·검증 오류에서 기존 대상과 삭제 전 원본, 추가 스트림이 보존되는지 확인한다.
 - [ ] **일반 사용자와 화면**　[GUI 진단](docs/development.md#배포본과-창-진단) 후 사용자에게 일반 권한의 탐색기에서 붙여넣기·왼쪽 드래그·연동 해제, 배율이 다른 모니터 사이의 창 이동, 키보드만으로 설정·충돌·일시정지·취소를 확인할 절차를 전달한다. 실제 결과를 받아 판정한다. 사용자 시험에서는 전용 사본을 사용하고 시작 전 설정으로 복원한다. Sandbox의 등록 방식과 실제 사용자 결과를 구분한다.
 
 | 탐색기에서 확인할 조건 | 기대 결과 |
@@ -97,7 +93,8 @@ Test-Path "$env:SystemRoot\System32\WindowsSandbox.exe"
 
 - 순수 Rust와 Win32 API, 프로젝트 전용 `rust.cmd`를 사용한다. 별도 UI 프레임워크, 상주 에이전트, 키보드 훅을 추가하지 않는다. 셸에서 명령이나 대상이 불분명하면 Windows에 맡긴다.
 - 일반 로컬 복사의 내용 검증은 선택 사항이다. OneDrive 원본과 볼륨 간 이동은 검증을 생략하지 않는다. 교체 승인과 삭제 직전에 파일 식별자를 재확인한다. 취소해도 이미 완료한 항목은 유지하며 소유권이 불분명한 임시 파일과 백업은 보존한다.
-- 수정한 경로에 맞춰 시험한다. 단순 UI 수치 조정은 해당 화면과 레이아웃 위주로 확인한다. 공개 전에는 전체 시험과 패키지 대조를 거친다. 새 버전 번호와 배포 시점은 미정이다. 푸시·태그·릴리스는 사용자가 요청한 범위에서 진행한다.
+- [개발 원칙](AGENTS.md)에 따라 단순하거나 결과가 명확한 변경에는 테스트를 생략한다. [전체 시험 명령](docs/development.md#빌드와-자동-시험)은 참고용이다. 대량 선택에 문제가 있을 때만 `-Suite Large`로 파일 1만 개의 대조 결과와 실제 Blink 실행 횟수를 확인한다.
+- 새 버전 번호와 배포 시점은 미정이다. 배포본을 만들 때는 [패키지](scripts/package.ps1)의 EXE·DLL 해시를 해당 게스트 실행 기록과 대조한다. 푸시·태그·릴리스는 사용자가 요청한 범위에서 진행한다.
 
 ## 검증 결과 남기기
 
