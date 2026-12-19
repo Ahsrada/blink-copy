@@ -234,6 +234,14 @@ fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
     Ok((files, bytes))
 }
 
+fn verify_passes(req: &Request, dest: &FileId, source: &Path, id: &FileId) -> u64 {
+    match req.operation {
+        Operation::Move if win32::same_volume(id, dest) => 0,
+        Operation::Move => 2,
+        Operation::Copy => u64::from(req.verify || cloud::in_onedrive(source)),
+    }
+}
+
 fn plan(
     req: &Request,
     dest: &Path,
@@ -250,6 +258,7 @@ fn plan(
         .ancestors()
         .map(win32::file_id)
         .collect::<io::Result<HashSet<_>>>()?;
+    let dest_id = win32::file_id(dest)?;
     let mut roots = Vec::new();
     let mut ids = HashSet::new();
     let mut names = std::collections::BTreeSet::new();
@@ -321,6 +330,10 @@ fn plan(
         };
         state.total_files.fetch_add(files, Relaxed);
         state.total_bytes.fetch_add(bytes, Relaxed);
+        state.verify_bytes.fetch_add(
+            bytes.saturating_mul(verify_passes(req, &dest_id, &path, &id)),
+            Relaxed,
+        );
         roots.push(Root {
             path,
             source,
@@ -659,6 +672,7 @@ impl<F: Resolver> Job<'_, F> {
     fn skip(
         &self,
         src: &Path,
+        id: &FileId,
         root: Option<&Root>,
         preserve: &mut HashSet<PathBuf>,
     ) -> io::Result<()> {
@@ -668,6 +682,11 @@ impl<F: Resolver> Job<'_, F> {
             count(src, self.state)?
         };
         self.state.skipped_bytes.fetch_add(size, Relaxed);
+        let unchecked = size.saturating_mul(verify_passes(self.req, &self.destination.id, src, id));
+        let _ = self
+            .state
+            .verify_bytes
+            .try_update(Relaxed, Relaxed, |n| Some(n.saturating_sub(unchecked)));
         self.state.skipped.fetch_add(skipped.max(1), Relaxed);
         if self.req.operation == Operation::Move && root.is_none() {
             preserve.extend(src.ancestors().skip(1).map(Path::to_owned));
@@ -728,7 +747,7 @@ impl<F: Resolver> Job<'_, F> {
             }
             match answer.decision.action {
                 Policy::Skip => {
-                    self.skip(&src, selection, preserve)?;
+                    self.skip(&src, &id, selection, preserve)?;
                     return Ok(None);
                 }
                 Policy::KeepBoth => keep_both = true,
@@ -852,7 +871,7 @@ impl<F: Resolver> Job<'_, F> {
                     }
                     match decision.map_or(self.policy, |d| d.action) {
                         Policy::Skip => {
-                            self.skip(&src, selection, preserve)?;
+                            self.skip(&src, &id, selection, preserve)?;
                             return Ok(None);
                         }
                         Policy::KeepBoth => {

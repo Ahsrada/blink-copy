@@ -60,7 +60,7 @@ fn inspect(from: &Path, to: &Path, files: &[Sample; 4], state: usize) -> io::Res
         if state >= 1 {
             file.check(to, false)?;
             let _streams =
-                verify::verify_file(&from.join(&file.name), &to.join(&file.name), || Ok(()))?;
+                verify::verify_file(&from.join(&file.name), &to.join(&file.name), |_| Ok(()))?;
         }
     }
     for file in &files[2..] {

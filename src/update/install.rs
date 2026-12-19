@@ -27,8 +27,8 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GENERIC_READ, GENERIC_WRITE, GetLastError},
     Storage::FileSystem::{
-        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        ReplaceFileW,
+        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
     },
     System::Threading::{CreateEventW, CreateMutexW},
 };
@@ -128,10 +128,21 @@ fn expect(path: &Path, want: Option<Digest>) -> io::Result<()> {
     Ok(())
 }
 
+fn is_dll(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(DLL))
+}
+
 fn writable(path: &Path) -> io::Result<File> {
+    let (access, share) = if is_dll(path) {
+        (GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE)
+    } else {
+        (GENERIC_READ | GENERIC_WRITE | DELETE, 0)
+    };
     let file = OpenOptions::new()
-        .access_mode(GENERIC_READ | GENERIC_WRITE | DELETE)
-        .share_mode(0)
+        .access_mode(access)
+        .share_mode(share)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|e| {
@@ -159,8 +170,14 @@ fn remove(path: &Path, expected: Option<Digest>) -> io::Result<()> {
 fn replace(target: &Path, source: &Path, backup: Option<&Path>) -> io::Result<()> {
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let (dest, src) = (wide(target), wide(source));
-    let result = if let Some(backup) = backup {
+    if let Some(backup) = backup {
         expect(backup, None)?;
+        if is_dll(target) {
+            replace(backup, target, None)?;
+            return replace(target, source, None);
+        }
+    }
+    let result = if let Some(backup) = backup {
         unsafe {
             ReplaceFileW(
                 dest.as_ptr(),

@@ -278,7 +278,7 @@ impl ReplacementStreams {
 pub(crate) fn verify_file(
     source: &Path,
     target: &Path,
-    check: impl FnMut() -> io::Result<()>,
+    check: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<VerifiedStreams> {
     verify_pinned(source, target, None, check)
 }
@@ -287,9 +287,9 @@ pub(crate) fn verify_pinned(
     source: &Path,
     target: &Path,
     staged: Option<&File>,
-    mut check: impl FnMut() -> io::Result<()>,
+    mut check: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<VerifiedStreams> {
-    check()?;
+    check(0)?;
     validate_base(source)?;
     validate_base(target)?;
     let mut handles = vec![(
@@ -315,7 +315,7 @@ pub(crate) fn verify_pinned(
     let mut left = vec![0; capacity];
     let mut right = vec![0; capacity];
     for (name, &size) in &streams {
-        check()?;
+        check(0)?;
         let path = stream_path(target, name);
         let (a, b) = if name.is_empty() {
             &mut handles[0]
@@ -329,8 +329,8 @@ pub(crate) fn verify_pinned(
         };
         let mut remaining = size;
         while remaining > 0 {
-            check()?;
             let n = remaining.min(CHUNK as u64) as usize;
+            check(n as u64)?;
             a.read_exact(&mut left[..n])?;
             b.read_exact(&mut right[..n])?;
             if left[..n] != right[..n] {
@@ -347,7 +347,7 @@ pub(crate) fn verify_pinned(
         target: streams,
         _handles: handles,
     };
-    check()?;
+    check(0)?;
     verified.recheck(source, target)?;
     Ok(verified)
 }
@@ -469,7 +469,7 @@ mod tests {
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(&target)?;
-        let pinned = verify_file(&source, &target, || Ok(()))?;
+        let pinned = verify_file(&source, &target, |_| Ok(()))?;
         for base in [&source, &target] {
             let ads = stream_path(base, OsStr::new(":설명"));
             assert!(File::options().write(true).open(ads).is_err());
@@ -488,15 +488,15 @@ mod tests {
         let from = stream_path(&source, OsStr::new(":notes"));
         let to = stream_path(&target, OsStr::new(":notes"));
         fs::write(&from, b"abc")?;
-        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert!(verify_file(&source, &target, |_| Ok(())).is_err());
         fs::write(&to, b"abcd")?;
-        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert!(verify_file(&source, &target, |_| Ok(())).is_err());
         fs::write(&to, b"abd")?;
-        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert!(verify_file(&source, &target, |_| Ok(())).is_err());
         fs::write(&to, b"abc")?;
-        drop(verify_file(&source, &target, || Ok(()))?);
+        drop(verify_file(&source, &target, |_| Ok(()))?);
         fs::write(stream_path(&target, OsStr::new(":extra")), [])?;
-        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert!(verify_file(&source, &target, |_| Ok(())).is_err());
         assert_eq!(fs::read(from)?, b"abc");
         Ok(())
     }
@@ -507,7 +507,7 @@ mod tests {
         let mut data = vec![0x71; CHUNK * 4 + 7];
         let (source, target) = temp.pair(&data)?;
         let mut checks = 0;
-        let result = verify_file(&source, &target, || {
+        let result = verify_file(&source, &target, |_| {
             checks += 1;
             if checks >= 4 {
                 return Err(ErrorKind::Interrupted.into());
@@ -517,7 +517,7 @@ mod tests {
         assert!(matches!(result, Err(e) if e.kind() == ErrorKind::Interrupted));
         *data.last_mut().unwrap() ^= 1;
         fs::write(&target, data)?;
-        assert!(verify_file(&source, &target, || Ok(())).is_err());
+        assert!(verify_file(&source, &target, |_| Ok(())).is_err());
         File::options().write(true).open(source)?;
         Ok(())
     }
@@ -543,7 +543,7 @@ mod tests {
         let temp = Temp::new()?;
         let (source, target) = temp.pair(b"main")?;
         let mut checks = 0;
-        let result = verify_file(&source, &target, || {
+        let result = verify_file(&source, &target, |_| {
             checks += 1;
             if checks == 3 {
                 fs::write(stream_path(&source, OsStr::new(":late")), b"new")?;

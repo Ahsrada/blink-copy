@@ -73,6 +73,13 @@ pub struct Snapshot {
     pub retryable: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Checks {
+    done: u64,
+    total: u64,
+    active: bool,
+}
+
 #[derive(Default)]
 struct Meter {
     running_since: Option<Instant>,
@@ -80,6 +87,8 @@ struct Meter {
     sample_at: Duration,
     sample_bytes: u64,
     speed: f64,
+    polled: Duration,
+    verifying: Duration,
 }
 
 impl Meter {
@@ -100,10 +109,15 @@ impl Meter {
         now: Instant,
         bytes: u64,
         total: Option<u64>,
+        checks: Checks,
         downloading: Duration,
     ) -> (Duration, f64, f64, Option<Duration>) {
         let elapsed = self.elapsed(now);
         let copying = elapsed.saturating_sub(downloading);
+        if checks.active {
+            self.verifying += copying.saturating_sub(self.polled);
+        }
+        self.polled = copying;
         let interval = copying.saturating_sub(self.sample_at);
         if self.running_since.is_some() && interval >= Duration::from_millis(250) {
             // The engine retires in-flight bytes just before publication.
@@ -118,8 +132,24 @@ impl Meter {
             bytes as f64 / copying.as_secs_f64()
         };
         let eta = total
-            .filter(|&n| self.running_since.is_some() && n > bytes && average > 0.)
-            .and_then(|n| Duration::try_from_secs_f64((n - bytes) as f64 / average).ok());
+            .filter(|_| self.running_since.is_some() && average > 0.)
+            .and_then(|n| {
+                let left = n.saturating_sub(bytes);
+                let unchecked = checks.total.saturating_sub(checks.done);
+                if left == 0 && unchecked == 0 {
+                    return None;
+                }
+                let pace = |done: u64, time: Duration, other: f64| {
+                    if done == 0 || time < Duration::from_secs(1) {
+                        other
+                    } else {
+                        time.as_secs_f64() / done as f64
+                    }
+                };
+                let copy = pace(bytes, copying.saturating_sub(self.verifying), 1. / average);
+                let check = pace(checks.done, self.verifying, copy);
+                Duration::try_from_secs_f64(left as f64 * copy + unchecked as f64 * check).ok()
+            });
         (elapsed, self.speed, average, eta)
     }
 }
@@ -248,11 +278,17 @@ impl Job {
         let skipped_bytes = progress.skipped_bytes.load(Relaxed);
         let download = progress.download();
         let download_elapsed = progress.download_elapsed();
+        let verifying = progress.verifying.load(Relaxed) != 0;
         let (elapsed, speed, average_speed, eta) = state.meter.rates(
             Instant::now(),
             bytes.saturating_add(current_bytes),
             (totals_known && download.is_none())
                 .then_some(total_bytes.saturating_sub(skipped_bytes)),
+            Checks {
+                done: progress.verified_bytes.load(Relaxed),
+                total: progress.verify_bytes.load(Relaxed),
+                active: verifying,
+            },
             download_elapsed,
         );
         Snapshot {
@@ -267,7 +303,7 @@ impl Job {
             files: progress.files.load(Relaxed),
             bytes,
             current_bytes,
-            verifying: progress.verifying.load(Relaxed) != 0,
+            verifying,
             total_files: progress.total_files.load(Relaxed),
             total_bytes,
             totals_known,
@@ -575,11 +611,11 @@ mod tests {
         let mut meter = Meter::default();
         let start = Instant::now();
         let t = |seconds| start + Duration::from_secs(seconds);
-        let local = Duration::ZERO;
+        let (idle, local) = (Checks::default(), Duration::ZERO);
         meter.set_running(true, start, 0, local);
-        assert_eq!(meter.rates(t(1), 100, None, local).3, None);
+        assert_eq!(meter.rates(t(1), 100, None, idle, local).3, None);
         assert_eq!(
-            meter.rates(t(2), 200, Some(600), local),
+            meter.rates(t(2), 200, Some(600), idle, local),
             (
                 Duration::from_secs(2),
                 100.,
@@ -589,12 +625,12 @@ mod tests {
         );
         meter.set_running(false, t(2), 200, local);
         assert_eq!(
-            meter.rates(t(100), 200, Some(600), local),
+            meter.rates(t(100), 200, Some(600), idle, local),
             (Duration::from_secs(2), 0., 100., None)
         );
         meter.set_running(true, t(100), 200, local);
         assert_eq!(
-            meter.rates(t(101), 400, Some(600), local),
+            meter.rates(t(101), 400, Some(600), idle, local),
             (
                 Duration::from_secs(3),
                 200.,
@@ -602,8 +638,32 @@ mod tests {
                 Some(Duration::from_millis(1500))
             )
         );
-        assert_eq!(meter.rates(t(102), 300, Some(600), local).1, 0.);
-        assert_eq!(meter.rates(t(103), 600, Some(600), local).3, None);
+        assert_eq!(meter.rates(t(102), 300, Some(600), idle, local).1, 0.);
+        assert_eq!(meter.rates(t(103), 600, Some(600), idle, local).3, None);
+    }
+
+    #[test]
+    fn eta_includes_verification_at_its_own_speed() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let mut eta = |seconds, bytes, done, active| {
+            let checks = Checks {
+                done,
+                total: 400,
+                active,
+            };
+            let now = start + Duration::from_secs(seconds);
+            meter.set_running(true, now, bytes, Duration::ZERO);
+            meter
+                .rates(now, bytes, Some(400), checks, Duration::ZERO)
+                .3
+                .map(|time| time.as_secs_f64().round())
+        };
+        assert_eq!(eta(0, 0, 0, false), None);
+        assert_eq!(eta(2, 200, 0, false), Some(6.));
+        assert_eq!(eta(3, 200, 200, true), Some(3.));
+        assert_eq!(eta(5, 400, 200, false), Some(1.));
+        assert_eq!(eta(6, 400, 400, true), None);
     }
 
     #[test]
@@ -612,10 +672,10 @@ mod tests {
         let start = Instant::now();
         let t = |seconds| start + Duration::from_secs(seconds);
         meter.set_running(true, start, 0, Duration::ZERO);
-        meter.rates(t(1), 100, Some(500), Duration::ZERO);
+        meter.rates(t(1), 100, Some(500), Checks::default(), Duration::ZERO);
         let hydration = Duration::from_secs(30);
         assert_eq!(
-            meter.rates(t(32), 300, Some(500), hydration),
+            meter.rates(t(32), 300, Some(500), Checks::default(), hydration),
             (
                 Duration::from_secs(32),
                 200.,

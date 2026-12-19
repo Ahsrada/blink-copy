@@ -102,7 +102,7 @@ Windows 10에서 NTFS HDD의 **64 KiB 파일 10,000개**(625 MiB)를 빈 대상 
 
 ## 지원 환경
 
-Windows 10·11 x64용입니다. **0.2.0은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. 실제 OneDrive 계정과 FAT32는 아직 시험하지 않았습니다.
+Windows 10·11 x64용입니다. **0.2.0은 Windows 코드 서명이 없는 평가판**으로 처음 실행할 때 경고가 표시될 수 있습니다. 복사·이동과 덮어쓰기 보호는 0.1.6에서 Windows 10 22H2의 NTFS와 exFAT SSD로 확인했습니다. [Windows 11 탐색기 연동](docs/benchmarks/windows-11-014.md)과 [Windows Sandbox의 OneDrive 시험](docs/explorer-sandbox.md#014-onedrive-시험)은 이전 버전의 기록입니다. FAT32는 [Windows 11의 가상 디스크](docs/benchmarks/windows-11-020.md)에서 확인했습니다. 실제 OneDrive 계정은 아직 시험하지 않았습니다.
 
 exFAT로 검증 복사하거나 파일을 복사해 덮어쓸 때, 또는 다른 볼륨에서 exFAT로 이동할 때는 다운로드 출처 표시(`Zone.Identifier`)가 빠집니다. 다른 추가 데이터 스트림이 있으면 전송을 중단하고 원본을 보존합니다.
 

@@ -24,6 +24,8 @@ pub struct Progress {
     pub failed: AtomicU64,
     pub totals_known: AtomicBool,
     pub verifying: AtomicU64,
+    pub verified_bytes: AtomicU64,
+    pub verify_bytes: AtomicU64,
     pub(crate) retry: OnceLock<super::retry::Retry>,
     paused: AtomicBool,
     pause_lock: Mutex<()>,

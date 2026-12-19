@@ -324,7 +324,7 @@ fn record(root: &Path, token: u128, moving: bool) -> io::Result<()> {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&dest)?;
-        let _verified = verify::verify_file(&src, &dest, || Ok(()))?;
+        let _verified = verify::verify_file(&src, &dest, |_| Ok(()))?;
         let copied_id = identity(&dest, &bytes)?;
         if copied_id == id
             || identity(&src, &bytes)? != id

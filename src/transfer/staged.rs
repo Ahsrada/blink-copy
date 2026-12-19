@@ -56,9 +56,16 @@ fn verified(
     state
         .verifying
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let check = |bytes| {
+        state.check()?;
+        state
+            .verified_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    };
     let result = match staged {
-        Some(file) => verify::verify_pinned(source, target, Some(file), || state.check()),
-        None => verify::verify_file(source, target, || state.check()),
+        Some(file) => verify::verify_pinned(source, target, Some(file), check),
+        None => verify::verify_file(source, target, check),
     };
     state
         .verifying
@@ -98,6 +105,11 @@ pub(super) fn publish_copy(
     };
     let result = (|| {
         if let Some(approval) = approved {
+            if !verify {
+                state
+                    .verify_bytes
+                    .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+            }
             file.sync_all()?;
             let streams = verified(source, &path, Some(&file), state)?;
             return fsops::replace_staged(&file, &path, target, approval, || {

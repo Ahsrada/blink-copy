@@ -69,13 +69,13 @@ fn faults(src: &Path, output: &Path, bytes: &[u8], ads: &[u8], id: u64) -> io::R
         (stream.as_path(), ads, ":blink-note"),
         (output, bytes, "default"),
     ] {
-        let handles = verify_file(src, output, || Ok(()))?;
+        let handles = verify_file(src, output, |_| Ok(()))?;
         check_blocked(path, FILE_WRITE_DATA)?;
         drop(handles);
         flip(path, expected)?;
         let mut changed = expected.to_vec();
         changed[0] ^= 1;
-        match verify_file(src, output, || Ok(())) {
+        match verify_file(src, output, |_| Ok(())) {
             Err(e) if e.kind() == io::ErrorKind::InvalidData => (),
             Err(e) => return Err(e),
             Ok(_) => return Err(io::Error::other("Undetected byte change")),
@@ -95,7 +95,7 @@ fn faults(src: &Path, output: &Path, bytes: &[u8], ads: &[u8], id: u64) -> io::R
         );
         flip(path, &changed)?;
     }
-    drop(verify_file(src, output, || Ok(()))?);
+    drop(verify_file(src, output, |_| Ok(()))?);
     Ok(())
 }
 
@@ -147,7 +147,7 @@ pub(super) fn probe(root: &Path, token: u128) -> io::Result<()> {
                 "Unexpected source or destination identity",
             ));
         }
-        drop(verify_file(&src, output, || Ok(()))?);
+        drop(verify_file(&src, output, |_| Ok(()))?);
         if let Some((protected, old_id)) = old {
             if id == old_id || identity(&original, existing.as_bytes())? != old_id {
                 return Err(io::Error::other("Collision changed the existing file"));
