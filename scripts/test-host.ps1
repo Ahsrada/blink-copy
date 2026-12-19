@@ -234,9 +234,9 @@ function Test-Keyboard([string]$Exe) {
     Send-Control $process '일시정지'
     Wait-For { [HostUi]::Text($window).StartsWith('일시정지') } 'paused'
     Start-Sleep -Milliseconds 300
-    $first = [IO.Directory]::GetFiles("$root\to\from", '*.bin').Length
+    $first = [IO.Directory]::GetFiles("$root\to", '*.bin', 'AllDirectories').Length
     Start-Sleep -Milliseconds 700
-    $second = [IO.Directory]::GetFiles("$root\to\from", '*.bin').Length
+    $second = [IO.Directory]::GetFiles("$root\to", '*.bin', 'AllDirectories').Length
     if ($first -ne $second -or $second -ge 6000) { throw "Pause did not hold: $first -> $second" }
     Send-Control $process '재개'
     Wait-For { $process.HasExited -or [HostUi]::Text($window).StartsWith('완료') } 'resumed completion' 60000

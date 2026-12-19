@@ -5,15 +5,24 @@ use super::*;
 mod pipeline_tests;
 use std::sync::{Arc, Mutex, mpsc};
 
-pub(super) const QUEUE_DEPTH: usize = 32;
+pub(super) const QUEUE_DEPTH: usize = 64;
 const SERIAL_DEPTH: usize = 4;
 pub(super) struct Prepared {
     pub(super) item: Item,
     pub(super) len: u64,
-    pub(super) source: File,
+    pub(super) source: Option<File>,
 }
 
 pub(super) fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
+    if item.direct
+        && let Some(len) = item.len
+    {
+        return Ok(Prepared {
+            item,
+            len,
+            source: None,
+        });
+    }
     let (source, metadata) = peek(&item.source).inspect_err(|e| {
         progress.remember_failure(&item.source, &item.target, None, None, e);
     })?;
@@ -24,7 +33,11 @@ pub(super) fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
             Error::new(ErrorKind::InvalidData, "대기 중 원본이 변경되었습니다."),
         ));
     }
-    Ok(Prepared { item, len, source })
+    Ok(Prepared {
+        item,
+        len,
+        source: Some(source),
+    })
 }
 
 // Each in-flight job holds a sender. Closing the producer's copy and waiting
@@ -44,9 +57,15 @@ fn work(
         let task = jobs.lock().unwrap().recv();
         let Ok((job, errors)) = task else { break };
         if !stop.load(Relaxed) {
-            let result = progress
-                .check()
-                .and_then(|_| copy_file(&job.item, job.len, &job.source, progress, local_ntfs));
+            let result = progress.check().and_then(|_| {
+                copy_file(
+                    &job.item,
+                    job.len,
+                    job.source.as_ref(),
+                    progress,
+                    local_ntfs,
+                )
+            });
             if let Err(error) = result {
                 stop.store(true, Relaxed);
                 let _ = errors.send(error);
@@ -201,7 +220,7 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             copy_file(
                 &job.item,
                 job.len,
-                &job.source,
+                job.source.as_ref(),
                 self.progress,
                 self.local_ntfs,
             )?;
@@ -255,8 +274,14 @@ impl Destination {
                         source: path,
                         target,
                         len: Some(len),
+                        _guard: None,
+                        direct: false,
                     };
-                    pipe.enqueue(Prepared { item, len, source })?;
+                    pipe.enqueue(Prepared {
+                        item,
+                        len,
+                        source: Some(source),
+                    })?;
                     submitted += 1;
                 }
                 Ok(())

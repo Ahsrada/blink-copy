@@ -112,18 +112,10 @@ fn locked_pipeline_member_reports_the_cause_and_only_counts_committed_files() {
         );
         assert!(error.to_string().contains("0032.bin"), "{error}");
         let output = dest.join("batch");
-        assert!(!output.join("0032.bin").try_exists().unwrap());
-        let mut committed = 0;
-        for entry in fs::read_dir(output).unwrap() {
-            let entry = entry.unwrap();
-            assert_eq!(
-                fs::read(entry.path()).unwrap(),
-                fs::read(folder.join(entry.file_name())).unwrap()
-            );
-            committed += 1;
-        }
-        assert_eq!(state.files.load(Relaxed), committed);
-        assert_eq!(state.bytes.load(Relaxed), committed * 4096);
+        assert!(!output.try_exists().unwrap());
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+        assert_eq!(state.files.load(Relaxed), 0);
+        assert_eq!(state.bytes.load(Relaxed), 0);
         assert_eq!(state.current_bytes.load(Relaxed), 0);
     });
 }
@@ -204,7 +196,7 @@ fn finishing_a_file_keeps_other_workers_in_flight_bytes() {
             dest.join("out"),
             &source.metadata().unwrap(),
         );
-        copy_file(&item, 8, &peek(source).unwrap().0, &state, true).unwrap();
+        copy_file(&item, 8, Some(&peek(source).unwrap().0), &state, true).unwrap();
         assert_eq!(state.current_bytes.load(Relaxed), 123);
         assert_eq!(state.bytes.load(Relaxed), 8);
         assert_eq!(state.files.load(Relaxed), 1);
@@ -269,7 +261,7 @@ fn refuses_a_source_that_is_open_for_writing_or_was_replaced() {
         let (selected, _) = peek(source).unwrap();
         fs::rename(source, source.with_extension("old")).unwrap();
         fs::write(source, b"replaced").unwrap();
-        let error = copy_file(&item, 8, &selected, &progress, true).unwrap_err();
+        let error = copy_file(&item, 8, Some(&selected), &progress, true).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
         let other = peek(&source.with_extension("old")).unwrap().0;
         let temp = dest.join("swap.part");
@@ -307,7 +299,8 @@ fn a_late_conflict_preserves_both_files_and_cleans_up_staging() {
                 .pop()
                 .unwrap();
             fs::write(&item.target, b"winner").unwrap();
-            let error = copy_file(&item, 8, &peek(source).unwrap().0, &progress, true).unwrap_err();
+            let error =
+                copy_file(&item, 8, Some(&peek(source).unwrap().0), &progress, true).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{error}");
             assert_eq!(fs::read_dir(dest).unwrap().count(), 1, "{error}");
             assert_eq!(

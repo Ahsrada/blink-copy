@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     ffi::{OsString, c_void},
     fs::{File, OpenOptions},
     io,
@@ -105,7 +104,7 @@ pub(crate) struct Context<'a> {
     created: OnceLock<io::Result<Created>>,
     transferred: AtomicU64,
     tracked: Option<crate::copy::progress::TrackedFile<'a>>,
-    lock: Cell<Option<File>>,
+    lock: Option<File>,
 }
 
 impl Context<'_> {
@@ -114,9 +113,9 @@ impl Context<'_> {
             .commit(self.planned, std::mem::take(self.transferred.get_mut()));
     }
 
-    fn release_lock(&self, source: RawHandle) -> io::Result<()> {
-        if let Some(lock) = self.lock.take()
-            && handle_id(&lock)? != id_for_handle(source)?
+    fn verify_lock(&self, source: RawHandle) -> io::Result<()> {
+        if let Some(lock) = &self.lock
+            && handle_id(lock)? != id_for_handle(source)?
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -236,7 +235,7 @@ unsafe extern "system" fn progress(
             Ok(Created {
                 id: id_for_handle(handle)?,
                 times: context
-                    .release_lock(source)
+                    .verify_lock(source)
                     .and_then(|()| SourceTimes::read(source)),
                 retained: if context.retain {
                     duplicate_staged(handle)
@@ -278,6 +277,19 @@ pub(crate) fn copy_pending<'a>(
 ) -> io::Result<(File, Context<'a>)> {
     let (created, context) = stage_with_options(source, target, state, retain, planned, lock, 0)?;
     Ok((take_staged(target, created)?, context))
+}
+
+pub(crate) fn copy_direct<'a>(
+    source: &Path,
+    target: &Path,
+    state: &'a Progress,
+    retain: bool,
+    planned: u64,
+    lock: Option<File>,
+) -> io::Result<Context<'a>> {
+    let (created, context) = stage_with_options(source, target, state, retain, planned, lock, 0)?;
+    drop(take_staged(target, created)?);
+    Ok(context)
 }
 
 pub(crate) fn copy_replacement<'a>(
@@ -330,7 +342,7 @@ fn stage_with_options<'a>(
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
         tracked: state.track(source),
-        lock: Cell::new(lock),
+        lock,
     };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,

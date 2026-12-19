@@ -1144,8 +1144,11 @@ mod tests {
             .share_mode(0)
             .open(tree.join("35"))
             .unwrap();
+        fs::create_dir(dir.0.join("dest/tree")).unwrap();
+        let mut req = dir.request(&["tree"]);
+        req.policy = Policy::Overwrite;
         let mut queue = test_queue();
-        let id = queue.enqueue(dir.request(&["tree"]));
+        let id = queue.enqueue(req);
         let error = wait(&queue, id, Status::Failed);
         assert!(error.retryable, "{error:?}");
         drop(lock);

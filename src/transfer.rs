@@ -199,37 +199,47 @@ pub(crate) fn capture(req: &Request, state: &Progress) -> io::Result<Selection> 
 }
 
 fn count(path: &Path, state: &Progress) -> io::Result<(u64, u64)> {
-    let mut stack: Vec<(File, fs::ReadDir)> = Vec::new();
-    let mut next = Some(path.to_path_buf());
     let synced = cloud::in_onedrive(path);
+    let check = |p: &Path, m: &Metadata| {
+        if synced {
+            onedrive::supported(p, m)
+        } else {
+            copy::supported(p, m)
+        }
+    };
+    let m = fs::symlink_metadata(path)?;
+    check(path, &m)?;
+    if m.is_file() {
+        return Ok((1, m.len()));
+    }
+    let mut stack = vec![(onedrive::pin_directory(path)?, fs::read_dir(path)?)];
     let mut files = 0u64;
     let mut bytes = 0u64;
-    while let Some(item) = next.take() {
+    while let Some((_, entries)) = stack.last_mut() {
         state.check()?;
-        let m = fs::symlink_metadata(&item)?;
-        if synced {
-            onedrive::supported(&item, &m)?;
-        } else {
-            copy::supported(&item, &m)?;
+        let Some(entry) = entries.next() else {
+            stack.pop();
+            continue;
+        };
+        let entry = entry?;
+        if entry.file_type()?.is_symlink() {
+            continue;
         }
+        let m = entry.metadata()?;
         if m.is_file() {
+            if synced {
+                onedrive::supported(&entry.path(), &m)?;
+            } else if copy::supported(path, &m).is_err() {
+                copy::supported(&entry.path(), &m)?;
+            }
             files += 1;
             bytes = bytes
                 .checked_add(m.len())
                 .ok_or_else(|| Error::other("파일 크기 합계 초과"))?;
         } else {
-            stack.push((onedrive::pin_directory(&item)?, fs::read_dir(&item)?));
-        }
-        while let Some((_, entries)) = stack.last_mut() {
-            if let Some(entry) = entries.next() {
-                let entry = entry?;
-                if entry.file_type()?.is_symlink() {
-                    continue;
-                }
-                next = Some(entry.path());
-                break;
-            }
-            stack.pop();
+            let p = entry.path();
+            check(&p, &m)?;
+            stack.push((onedrive::pin_directory(&p)?, fs::read_dir(&p)?));
         }
     }
     Ok((files, bytes))
@@ -643,22 +653,10 @@ impl<F: Resolver> Job<'_, F> {
                     return Err(Error::new(e.kind(), message));
                 }
             };
-            if frame.planned_copy {
-                self.destination.copy_contents(
-                    (
-                        frame.entries,
-                        frame.target,
-                        frame.source_guard,
-                        frame.target_guard,
-                    ),
-                    self.state,
-                )?;
-            } else {
-                if let Some(removal) = frame.removal.take() {
-                    directories.push(removal);
-                }
-                stack.push(frame);
+            if let Some(removal) = frame.removal.take() {
+                directories.push(removal);
             }
+            stack.push(frame);
         }
         // A deferred child may finish long after its parent's iterator.
         // Reverse creation order still puts children before their parents.
@@ -901,7 +899,17 @@ impl<F: Resolver> Job<'_, F> {
                 Err(e) if e.kind() == ErrorKind::NotFound && (keep_both || consent.is_none()) => {}
                 Err(e) => return Err(issue(e.kind(), &target, &e.to_string())),
             }
-            let result = self.apply(&src, id, &meta, &target, selection, approved.as_ref());
+            let result = self.apply(
+                &src,
+                id,
+                &meta,
+                &natural,
+                &mut target,
+                &mut suffix,
+                keep_both,
+                selection,
+                approved.as_ref(),
+            );
             let frame = match result {
                 Ok(frame) => frame,
                 Err(e)
@@ -946,12 +954,16 @@ impl<F: Resolver> Job<'_, F> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
         src: &Path,
         id: FileId,
         meta: &Metadata,
-        target: &Path,
+        natural: &Path,
+        target: &mut PathBuf,
+        suffix: &mut u32,
+        keep_both: bool,
         root: Option<&Root>,
         approval: Option<&Approval>,
     ) -> io::Result<Option<Frame>> {
@@ -976,12 +988,8 @@ impl<F: Resolver> Job<'_, F> {
             self.state.bytes.fetch_add(bytes, Relaxed);
             return Ok(None);
         }
-        let planned_copy = root.is_some()
-            && !synced
-            && !moving
-            && !self.req.verify
-            && approval.is_none()
-            && target.file_name() == src.file_name();
+        let planned_copy =
+            root.is_some() && !synced && !moving && !self.req.verify && approval.is_none();
         let (pin, info) = if synced {
             onedrive::prepare(src, &Selected::new(id, meta), self.state)?
         } else {
@@ -1003,8 +1011,6 @@ impl<F: Resolver> Job<'_, F> {
             }
             (pin, info)
         };
-        // Recheck the paths after a possible queue or conflict wait. Holding
-        // the leaf alone does not verify its ancestors or the destination path.
         if planned_copy {
             let dest = &self.destination.path;
             if copy::checked_root(src)? != src
@@ -1025,11 +1031,42 @@ impl<F: Resolver> Job<'_, F> {
             return Ok(None);
         }
         if info.is_dir() {
+            if planned_copy {
+                let entries = fs::read_dir(src)?;
+                let staged = self
+                    .destination
+                    .stage_directory(pin, entries, target, self.state)?;
+                let local_ntfs = self.destination.local_ntfs();
+                loop {
+                    if let Err(error) = self.state.check() {
+                        return Err(staged.finish_error(
+                            win32::RenameError::Failed(error),
+                            target,
+                            self.state,
+                        ));
+                    }
+                    match staged.publish_at(target, local_ntfs, self.state) {
+                        Ok(dest_id) => {
+                            self.published.insert(dest_id);
+                            return Ok(None);
+                        }
+                        Err(win32::RenameError::Failed(e))
+                            if keep_both
+                                && e.kind() == ErrorKind::AlreadyExists
+                                && staged.is_unmoved() =>
+                        {
+                            *suffix += 1;
+                            *target = numbered(natural, *suffix, true);
+                        }
+                        Err(error) => return Err(staged.finish_error(error, target, self.state)),
+                    }
+                }
+            }
             if moving || synced || self.req.verify {
                 verify::ensure_plain_directory(src)?;
             }
             if !merging {
-                fs::create_dir(target)?;
+                fs::create_dir(&*target)?;
             }
             let dest_pin = copy::pin_destination(target)?;
             let dest_id = win32::handle_id(&dest_pin)?;
@@ -1043,10 +1080,9 @@ impl<F: Resolver> Job<'_, F> {
             }
             return Ok(Some(Frame {
                 entries: fs::read_dir(src)?,
-                target: target.to_owned(),
-                planned_copy,
-                source_guard: pin,
-                target_guard: dest_pin,
+                target: target.clone(),
+                _source_guard: pin,
+                _target_guard: dest_pin,
                 _parents: Vec::new(),
                 removal: moving.then(|| staged::Removal::new(src, id, target, dest_id, true)),
             }));
@@ -1072,9 +1108,8 @@ impl<F: Resolver> Job<'_, F> {
 struct Frame {
     entries: fs::ReadDir,
     target: PathBuf,
-    planned_copy: bool,
-    source_guard: File,
-    target_guard: File,
+    _source_guard: File,
+    _target_guard: File,
     _parents: Vec<File>,
     removal: Option<staged::Removal>,
 }

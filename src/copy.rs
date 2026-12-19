@@ -1,6 +1,6 @@
 use std::{
     cell::OnceCell,
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashSet, VecDeque},
     fs::{self, File, Metadata, OpenOptions},
     hash::{BuildHasher, RandomState},
     io::{self, Error, ErrorKind},
@@ -9,8 +9,12 @@ use std::{
         fs::{MetadataExt, OpenOptionsExt},
     },
     path::{self, Component, Path, PathBuf, Prefix},
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     thread,
+    time::{Duration, Instant},
 };
 
 use windows_sys::Win32::Foundation::GENERIC_READ;
@@ -18,7 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE,
+    FILE_SHARE_WRITE, SYNCHRONIZE,
 };
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -143,10 +147,14 @@ pub(crate) fn checked_path(
     fs::canonicalize(&full).map_err(|e| at(path, e))
 }
 
+struct DirGuard(#[allow(dead_code)] File, #[allow(dead_code)] Option<File>);
+
 struct Item {
     source: PathBuf,
     target: PathBuf,
     len: Option<u64>,
+    _guard: Option<Arc<DirGuard>>,
+    direct: bool,
 }
 
 impl Item {
@@ -155,6 +163,18 @@ impl Item {
             source,
             target,
             len: metadata.is_file().then_some(metadata.len()),
+            _guard: None,
+            direct: false,
+        }
+    }
+
+    fn direct(source: PathBuf, target: PathBuf, len: u64, guard: Arc<DirGuard>) -> Self {
+        Self {
+            source,
+            target,
+            len: Some(len),
+            _guard: Some(guard),
+            direct: true,
         }
     }
 }
@@ -181,22 +201,24 @@ fn open_supported(path: &Path, access: u32, sharing: u32) -> io::Result<(File, M
     Ok((file, metadata))
 }
 
-fn lock(path: &Path, expected: &File) -> io::Result<File> {
-    let open = |access| open_supported(path, access, FILE_SHARE_READ | FILE_SHARE_DELETE);
-    let (file, _) = open(DELETE | FILE_READ_ATTRIBUTES).or_else(|_| open(GENERIC_READ))?;
-    unchanged(path, expected)?;
-    Ok(file)
-}
-
-fn unchanged(path: &Path, expected: &File) -> io::Result<()> {
-    match win32::file_id(path) {
-        Ok(id) if id == win32::handle_id(expected)? => Ok(()),
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
-        _ => Err(at(
+fn lock(path: &Path, expected: Option<&File>) -> io::Result<File> {
+    let open = |access| open_supported(path, access, FILE_SHARE_READ);
+    let (file, meta) = open(DELETE | FILE_READ_ATTRIBUTES).or_else(|_| open(GENERIC_READ))?;
+    if !meta.is_file() {
+        return Err(at(
+            path,
+            Error::new(ErrorKind::InvalidData, "대기 중 원본이 변경되었습니다."),
+        ));
+    }
+    if let Some(expected) = expected
+        && win32::handle_id(&file)? != win32::handle_id(expected)?
+    {
+        return Err(at(
             path,
             Error::new(ErrorKind::InvalidData, "복사 중 원본이 변경되었습니다."),
-        )),
+        ));
     }
+    Ok(file)
 }
 
 pub(crate) fn pin_destination(path: &Path) -> io::Result<File> {
@@ -307,10 +329,26 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
 fn copy_file(
     item: &Item,
     bytes: u64,
-    source: &File,
+    expected: Option<&File>,
     state: &Progress,
     local_ntfs: bool,
 ) -> io::Result<()> {
+    if item.direct {
+        let pending = lock(&item.source, expected)
+            .and_then(|guard| {
+                win32::copy_direct(
+                    &item.source,
+                    &item.target,
+                    state,
+                    local_ntfs,
+                    bytes,
+                    Some(guard),
+                )
+            })
+            .map_err(|e| at(&item.source, e))?;
+        pending.commit();
+        return Ok(());
+    }
     let parent = item
         .target
         .parent()
@@ -318,20 +356,19 @@ fn copy_file(
     let nonce = RandomState::new().hash_one(&item.source);
     let temp = parent.join(format!(".blink-{nonce:016x}.part"));
 
-    // Never remove a path after a failed exclusive create. It may predate this job.
-    let fast = local_ntfs && bytes <= SMALL_LIMIT;
-    let (staged, pending) = lock(&item.source, source)
-        .and_then(|lock| win32::copy_pending(&item.source, &temp, state, fast, bytes, Some(lock)))
+    let (staged, pending) = lock(&item.source, expected)
+        .and_then(|guard| {
+            win32::copy_pending(&item.source, &temp, state, local_ntfs, bytes, Some(guard))
+        })
         .map_err(|e| {
             state.remember_failure(&item.source, &item.target, None, None, &e);
             at(&item.source, e)
         })?;
     let outcome = state
         .check()
-        .and_then(|()| unchanged(&item.source, source))
         .map_err(win32::RenameError::Failed)
         .and_then(|_| {
-            if fast {
+            if local_ntfs {
                 win32::publish_new(&staged, &item.target)
             } else {
                 win32::publish_absolute(&staged, &item.target).map_err(Into::into)
@@ -340,6 +377,156 @@ fn copy_file(
     finish_publication(outcome, &staged, &temp, &item.target)?;
     pending.commit();
     Ok(())
+}
+
+pub(crate) struct StagedDir {
+    path: PathBuf,
+    guard: File,
+    prior_files: u64,
+    prior_bytes: u64,
+}
+
+impl StagedDir {
+    pub(crate) fn create(parent: &Path, seed: &Path, state: &Progress) -> io::Result<Self> {
+        let prior_files = state.files.load(Relaxed);
+        let prior_bytes = state.bytes.load(Relaxed);
+        let nonce = RandomState::new().hash_one(seed);
+        let path = parent.join(format!(".blink-{nonce:016x}.part"));
+        fs::create_dir(&path).map_err(|e| at(&path, e))?;
+        let open = OpenOptions::new()
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&path)
+            .map_err(|e| at(&path, e));
+        let guard = match open {
+            Ok(guard) => guard,
+            Err(error) => {
+                let _ = fs::remove_dir(&path);
+                return Err(error);
+            }
+        };
+        let meta = guard.metadata()?;
+        if !meta.is_dir() || supported(&path, &meta).is_err() {
+            let _ = win32::discard(&guard);
+            return Err(at(&path, Error::from(ErrorKind::NotADirectory)));
+        }
+        Ok(Self {
+            path,
+            guard,
+            prior_files,
+            prior_bytes,
+        })
+    }
+
+    pub(crate) fn rollback_counts(&self, state: &Progress) {
+        state.files.store(self.prior_files, Relaxed);
+        state.bytes.store(self.prior_bytes, Relaxed);
+    }
+
+    pub(crate) fn publish_at(
+        &self,
+        target: &Path,
+        local_ntfs: bool,
+        state: &Progress,
+    ) -> Result<win32::FileId, win32::RenameError> {
+        let deadline = Instant::now() + PUBLISH_WAIT;
+        loop {
+            let result = if local_ntfs {
+                win32::publish_new(&self.guard, target)
+            } else {
+                win32::publish_absolute(&self.guard, target).map_err(Into::into)
+            };
+            match result {
+                Ok(()) => break,
+                Err(win32::RenameError::Failed(e))
+                    if matches!(e.raw_os_error(), Some(5 | 32)) && self.is_unmoved() =>
+                {
+                    if Instant::now() >= deadline {
+                        return Err(win32::RenameError::Unconfirmed(Error::new(
+                            e.kind(),
+                            format!("복사는 끝났지만 다른 프로그램이 사본을 사용 중입니다.  {e}"),
+                        )));
+                    }
+                    state.check().map_err(win32::RenameError::Failed)?;
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        win32::handle_id(&self.guard).map_err(win32::RenameError::Unconfirmed)
+    }
+
+    pub(crate) fn is_unmoved(&self) -> bool {
+        matches!(
+            (win32::handle_id(&self.guard), win32::file_id(&self.path)),
+            (Ok(held), Ok(named)) if held == named
+        )
+    }
+
+    pub(crate) fn discard(self) -> io::Result<()> {
+        discard_tree(&self.path, &self.guard)
+    }
+
+    pub(crate) fn finish_error(
+        self,
+        error: win32::RenameError,
+        target: &Path,
+        state: &Progress,
+    ) -> io::Error {
+        match error {
+            win32::RenameError::Failed(e) if self.is_unmoved() => {
+                self.rollback_counts(state);
+                let path = self.path.clone();
+                if let Err(cleanup) = self.discard() {
+                    return at(
+                        &path,
+                        Error::other(format!("{e} 임시 파일 정리 실패  {cleanup}")),
+                    );
+                }
+                at(target, e)
+            }
+            win32::RenameError::Unconfirmed(e) | win32::RenameError::Failed(e) => at(
+                target,
+                Error::other(format!(
+                    "이름 변경 결과를 확인할 수 없어 파일을 보존했습니다. 임시 경로 {}  {e}",
+                    self.path.display()
+                )),
+            ),
+        }
+    }
+}
+
+fn open_for_discard(path: &Path) -> io::Result<(File, Metadata)> {
+    let file = OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let meta = file.metadata()?;
+    Ok((file, meta))
+}
+
+fn discard_tree(root: &Path, root_guard: &File) -> io::Result<()> {
+    let mut stack: Vec<(Option<File>, fs::ReadDir)> = vec![(None, fs::read_dir(root)?)];
+    while let Some((_, entries)) = stack.last_mut() {
+        let Some(entry) = entries.next() else {
+            let (guard, _) = stack.pop().unwrap();
+            if let Some(guard) = guard {
+                win32::discard(&guard)?;
+            }
+            continue;
+        };
+        let path = entry?.path();
+        let (file, meta) = open_for_discard(&path)?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && meta.is_dir() {
+            let children = fs::read_dir(&path)?;
+            stack.push((Some(file), children));
+        } else {
+            win32::discard(&file)?;
+        }
+    }
+    win32::discard(root_guard)
 }
 
 fn finish_publication(
@@ -376,6 +563,8 @@ fn finish_publication(
 
 pub(crate) const SMALL_LIMIT: u64 = 64 * 1024;
 pub(crate) const BATCH_MIN: usize = 16;
+const MAX_OPEN_DIRS: usize = 48;
+const PUBLISH_WAIT: Duration = Duration::from_secs(10);
 
 pub fn copy(sources: &[PathBuf], destination: &Path, state: &Progress) -> io::Result<()> {
     copy_with_policy(sources, destination, state, storage::parallel_small_files)
@@ -390,7 +579,7 @@ fn copy_with_policy(
     state.check()?;
     let dest = Destination::open(destination)?;
     let roots = plan(sources, &dest.path, state)?;
-    dest.walk(roots, Vec::new(), state, policy)?;
+    dest.walk(roots, state, policy)?;
     state.links_result()
 }
 
@@ -403,8 +592,6 @@ pub(crate) struct Destination {
     ntfs: OnceCell<bool>,
     workers: OnceCell<(bool, usize)>,
 }
-
-pub(crate) type Directory = (fs::ReadDir, PathBuf, File, File);
 
 pub(crate) fn local_target(path: &Path) -> io::Result<()> {
     if crate::cloud::in_onedrive(path) {
@@ -439,14 +626,12 @@ impl Destination {
         })
     }
 
-    fn local_ntfs(&self) -> bool {
+    pub(crate) fn local_ntfs(&self) -> bool {
         *self
             .ntfs
             .get_or_init(|| storage::local_ntfs(&self.path, &self.guard))
     }
 
-    // The conflict resolver has already planned this item and locked the
-    // exact source. Do not recursively start a second copy job for each root.
     pub(crate) fn copy_pinned(
         &self,
         path: &Path,
@@ -457,16 +642,163 @@ impl Destination {
         let (source, info) = pinned;
         state.check()?;
         let item = Item::new(path.to_owned(), target.to_owned(), &info);
-        copy_file(&item, info.len(), &source, state, self.local_ntfs())
+        copy_file(&item, info.len(), Some(&source), state, self.local_ntfs())
     }
 
-    pub(crate) fn copy_contents(&self, directory: Directory, state: &Progress) -> io::Result<()> {
-        self.walk(
-            Vec::new(),
-            vec![directory],
+    pub(crate) fn stage_directory(
+        &self,
+        source_guard: File,
+        entries: fs::ReadDir,
+        target: &Path,
+        state: &Progress,
+    ) -> io::Result<StagedDir> {
+        self.stage_directory_with_policy(
+            source_guard,
+            entries,
+            target,
             state,
             storage::parallel_small_files,
         )
+    }
+
+    fn stage_directory_with_policy(
+        &self,
+        source_guard: File,
+        entries: fs::ReadDir,
+        target: &Path,
+        state: &Progress,
+        policy: impl FnOnce(&Path) -> bool,
+    ) -> io::Result<StagedDir> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| at(target, ErrorKind::InvalidInput.into()))?;
+        let staged = StagedDir::create(parent, target, state)?;
+        let result = self.copy_tree(
+            source_guard,
+            entries,
+            staged.path.clone(),
+            target.to_path_buf(),
+            state,
+            policy,
+        );
+        match result {
+            Ok(()) => Ok(staged),
+            Err(error) => {
+                staged.rollback_counts(state);
+                let path = staged.path.clone();
+                if let Err(cleanup) = staged.discard() {
+                    return Err(at(
+                        &path,
+                        Error::other(format!("{error} 임시 파일 정리 실패  {cleanup}")),
+                    ));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn copy_tree(
+        &self,
+        source_guard: File,
+        entries: fs::ReadDir,
+        stage_path: PathBuf,
+        final_path: PathBuf,
+        state: &Progress,
+        policy: impl FnOnce(&Path) -> bool,
+    ) -> io::Result<()> {
+        let local_ntfs = self.local_ntfs();
+        let (parallel, workers) = self.worker_count(policy);
+        let mut limit = None;
+        let mut active = VecDeque::new();
+        active.push_back((
+            entries,
+            stage_path,
+            final_path,
+            Arc::new(DirGuard(source_guard, None)),
+        ));
+        let mut pending_dirs: VecDeque<(PathBuf, PathBuf, PathBuf)> = VecDeque::new();
+        thread::scope(|scope| {
+            let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, workers);
+            let result = (|| loop {
+                while active.len() < MAX_OPEN_DIRS
+                    && let Some((src_dir, dst_dir, logical_dir)) = pending_dirs.pop_front()
+                {
+                    state.check()?;
+                    let (src_guard, metadata) =
+                        pin(&src_dir, FILE_SHARE_READ).inspect_err(|e| {
+                            state.remember_failure(&src_dir, &logical_dir, None, None, e);
+                        })?;
+                    if !metadata.is_dir() {
+                        return Err(at(&src_dir, Error::from(ErrorKind::NotADirectory)));
+                    }
+                    if win32::handle_id(&src_guard)? == self.id {
+                        return Err(at(
+                            &src_dir,
+                            Error::new(
+                                ErrorKind::InvalidInput,
+                                "대상 폴더로 되돌아가는 경로입니다.",
+                            ),
+                        ));
+                    }
+                    let sub_entries = fs::read_dir(&src_dir).map_err(|e| at(&src_dir, e))?;
+                    local_target(&logical_dir)?;
+                    local_target(&dst_dir)?;
+                    fs::create_dir(&dst_dir).map_err(|e| at(&dst_dir, e))?;
+                    let dst_guard = pin_destination(&dst_dir)?;
+                    active.push_back((
+                        sub_entries,
+                        dst_dir,
+                        logical_dir,
+                        Arc::new(DirGuard(src_guard, Some(dst_guard))),
+                    ));
+                }
+                let Some((mut dir_entries, dest, logical, guard)) = active.pop_front() else {
+                    return pipeline.flush();
+                };
+                let mut paused = false;
+                for entry in dir_entries.by_ref() {
+                    state.check()?;
+                    let entry = entry?;
+                    let source = entry.path();
+                    if entry.file_type()?.is_symlink() {
+                        state.skip_link(source);
+                        continue;
+                    }
+                    let metadata = entry.metadata().map_err(|e| at(&source, e))?;
+                    supported(&source, &metadata)?;
+                    let name = entry.file_name();
+                    let target = dest.join(&name);
+                    if metadata.is_dir() {
+                        let logical_child = logical.join(&name);
+                        local_target(&logical_child)?;
+                        pending_dirs.push_back((source, target, logical_child));
+                        if active.len() + 1 < MAX_OPEN_DIRS {
+                            paused = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    let len = metadata.len();
+                    let item = Item::direct(source, target, len, Arc::clone(&guard));
+                    let pooled = (parallel || local_ntfs)
+                        && (len <= SMALL_LIMIT
+                            || len <= *limit.get_or_insert_with(|| self.pool_limit(&item.source)));
+                    if pooled {
+                        pipeline.push(item)?;
+                    } else {
+                        pipeline.flush()?;
+                        state.check()?;
+                        copy_file(&item, len, None, state, local_ntfs)?;
+                    }
+                    paused = true;
+                    break;
+                }
+                if paused {
+                    active.push_back((dir_entries, dest, logical, guard));
+                }
+            })();
+            pipeline.finish(result)
+        })
     }
 
     fn worker_count(&self, policy: impl FnOnce(&Path) -> bool) -> (bool, usize) {
@@ -494,77 +826,73 @@ impl Destination {
     fn walk(
         &self,
         roots: Vec<Item>,
-        mut stack: Vec<Directory>,
         state: &Progress,
         policy: impl FnOnce(&Path) -> bool,
     ) -> io::Result<()> {
-        let mut roots = roots.into_iter();
         let local_ntfs = self.local_ntfs();
         let (parallel, workers) = self.worker_count(policy);
         let mut limit = None;
-        // The stack outlives the scope, even if enumeration fails midway.
         thread::scope(|scope| {
             let mut pipeline = pipeline::Pipeline::new(scope, state, local_ntfs, workers);
-            let result = (|| loop {
-                let item = if let Some((entries, dest, ..)) = stack.last_mut() {
-                    let Some(entry) = entries.next() else {
-                        pipeline.flush()?;
-                        stack.pop();
-                        continue;
-                    };
-                    let entry = entry?;
-                    let source = entry.path();
-                    if entry.file_type()?.is_symlink() {
-                        state.skip_link(source);
+            let result = (|| {
+                for item in roots {
+                    state.check()?;
+                    let pooled = (parallel || local_ntfs)
+                        && item.len.is_some_and(|len| {
+                            len <= SMALL_LIMIT
+                                || len
+                                    <= *limit.get_or_insert_with(|| self.pool_limit(&item.source))
+                        });
+                    if pooled {
+                        pipeline.push(item)?;
                         continue;
                     }
-                    let metadata = entry.metadata().map_err(|e| at(&source, e))?;
-                    supported(&source, &metadata)?;
-                    Item::new(source, dest.join(entry.file_name()), &metadata)
-                } else if let Some(root) = roots.next() {
-                    root
-                } else {
-                    return pipeline.flush();
-                };
-
-                state.check()?;
-                let pooled = (parallel || local_ntfs)
-                    && item.len.is_some_and(|len| {
-                        len <= SMALL_LIMIT
-                            || len <= *limit.get_or_insert_with(|| self.pool_limit(&item.source))
-                    });
-                if pooled {
-                    pipeline.push(item)?;
-                    continue;
+                    pipeline.flush()?;
+                    state.check()?;
+                    if item.len.is_some() {
+                        let job = pipeline::prepare(item, state)?;
+                        copy_file(&job.item, job.len, job.source.as_ref(), state, local_ntfs)?;
+                        continue;
+                    }
+                    let (source_guard, metadata) =
+                        pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+                            state.remember_failure(&item.source, &item.target, None, None, e);
+                        })?;
+                    if !metadata.is_dir() {
+                        return Err(at(&item.source, Error::from(ErrorKind::NotADirectory)));
+                    }
+                    if win32::handle_id(&source_guard)? == self.id {
+                        return Err(at(
+                            &item.source,
+                            Error::new(
+                                ErrorKind::InvalidInput,
+                                "대상 폴더로 되돌아가는 경로입니다.",
+                            ),
+                        ));
+                    }
+                    let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
+                    local_target(&item.target)?;
+                    let staged = self.stage_directory_with_policy(
+                        source_guard,
+                        entries,
+                        &item.target,
+                        state,
+                        |_| parallel,
+                    )?;
+                    let outcome =
+                        state
+                            .check()
+                            .map_err(win32::RenameError::Failed)
+                            .and_then(|()| {
+                                staged
+                                    .publish_at(&item.target, local_ntfs, state)
+                                    .map(|_| ())
+                            });
+                    if let Err(error) = outcome {
+                        return Err(staged.finish_error(error, &item.target, state));
+                    }
                 }
-                pipeline.flush()?;
-                state.check()?;
-                if item.len.is_some() {
-                    let job = pipeline::prepare(item, state)?;
-                    copy_file(&job.item, job.len, &job.source, state, local_ntfs)?;
-                    continue;
-                }
-                let (source_guard, metadata) =
-                    pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
-                        state.remember_failure(&item.source, &item.target, None, None, e);
-                    })?;
-                if !metadata.is_dir() {
-                    return Err(at(&item.source, Error::from(ErrorKind::NotADirectory)));
-                }
-                if win32::handle_id(&source_guard)? == self.id {
-                    return Err(at(
-                        &item.source,
-                        Error::new(
-                            ErrorKind::InvalidInput,
-                            "대상 폴더로 되돌아가는 경로입니다.",
-                        ),
-                    ));
-                }
-                let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
-                local_target(&item.target)?;
-                fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
-                let target_guard = pin_destination(&item.target)?;
-                stack.push((entries, item.target, source_guard, target_guard));
+                pipeline.flush()
             })();
             pipeline.finish(result)
         })

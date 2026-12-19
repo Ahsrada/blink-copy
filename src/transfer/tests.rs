@@ -176,7 +176,7 @@ fn mixed_roots_publish_once_and_folders_appear_before_their_children() {
             assert!(source.exists() && target.exists());
             assert_eq!(target.file_name(), source.file_name());
             if directory {
-                assert!(fs::read_dir(target).unwrap().next().is_none());
+                assert_eq!(fs::read_dir(target).unwrap().count(), 24);
             } else {
                 assert_eq!(fs::read(target).unwrap(), fs::read(source).unwrap());
             }
