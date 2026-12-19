@@ -259,6 +259,15 @@ fn toggle(hwnd: HWND, dc: HDC, mut r: RECT, c: Colors, dpi: u32) {
     }
 }
 
+fn meter(dc: HDC, r: RECT, position: u32, track: u32, fill: u32) {
+    let radius = r.bottom - r.top;
+    rounded(dc, r, radius, track, track);
+    if position > 0 {
+        let right = progress_width(r.right, position);
+        rounded(dc, RECT { right, ..r }, radius, fill, fill);
+    }
+}
+
 fn field(hwnd: HWND, dc: HDC, r: RECT, id: Id, c: Colors) {
     unsafe {
         let dpi = GetDpiForWindow(hwnd);
@@ -281,16 +290,19 @@ fn field(hwnd: HWND, dc: HDC, r: RECT, id: Id, c: Colors) {
                     DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS,
                 );
             }
-            Id::Bar | Id::FileBar => {
-                let v = SendMessageW(hwnd, PBM_GETPOS, 0, 0).clamp(0, 1000) as u32;
-                rounded(dc, r, r.bottom, c.line, c.line);
-                if v > 0 {
-                    let part = RECT {
-                        right: progress_width(r.right, v),
-                        ..r
-                    };
-                    rounded(dc, part, r.bottom, c.highlight, c.highlight);
+            Id::Bar => {
+                let (whole, work) = graph::bars();
+                let split = scale(view::BAR_HEIGHT, dpi).min(r.bottom);
+                meter(dc, RECT { bottom: split, ..r }, whole, c.line, c.highlight);
+                if let Some(v) = work {
+                    let track = graph::mix(c.bg, c.line, 0.6);
+                    let fill = graph::mix(c.bg, c.highlight, 0.55);
+                    meter(dc, RECT { top: split, ..r }, v, track, fill);
                 }
+            }
+            Id::FileBar => {
+                let v = SendMessageW(hwnd, PBM_GETPOS, 0, 0).clamp(0, 1000) as u32;
+                meter(dc, r, v, c.line, c.highlight);
             }
             _ => {
                 let edge = if GetFocus() == hwnd {
@@ -402,15 +414,28 @@ pub(super) unsafe extern "system" fn control(
             } else {
                 wp as HDC
             };
-            let saved = SaveDC(dc);
             let mut r = RECT::default();
             GetClientRect(hwnd, &mut r);
+            let screen = dc;
+            let mut dc = null_mut();
+            let buffer = if kind == Kind::Bar {
+                BeginBufferedPaint(screen, &r, BPBF_COMPATIBLEBITMAP, null(), &mut dc)
+            } else {
+                0
+            };
+            if buffer == 0 {
+                dc = screen;
+            }
+            let saved = SaveDC(dc);
             let c = COLORS.get();
             FillRect(dc, &r, brush(dc, c.bg));
             SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT);
             field(hwnd, dc, r, id, c);
             if saved != 0 {
                 RestoreDC(dc, saved);
+            }
+            if buffer != 0 {
+                EndBufferedPaint(buffer, 1);
             }
             if msg == WM_PAINT {
                 EndPaint(hwnd, &ps);

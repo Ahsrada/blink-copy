@@ -59,14 +59,19 @@ fn verified(
     state
         .verifying
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let clock = (size > copy::SMALL_LIMIT).then(|| state.begin_check(source, size));
+    let mut checked = 0;
     let check = |bytes| {
         state.check()?;
+        checked += bytes;
+        if let Some(clock) = &clock {
+            clock.update(checked);
+        }
         state
             .verified_bytes
             .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     };
-    let clock = (size > copy::SMALL_LIMIT).then(|| state.begin_check(source, size));
     let result = match staged {
         Some(file) => verify::verify_pinned(source, target, Some(file), check),
         None => verify::verify_file(source, target, check),

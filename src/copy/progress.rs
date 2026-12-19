@@ -159,9 +159,9 @@ impl Progress {
         Download(clock)
     }
 
-    pub(crate) fn checking(&self) -> (bool, Duration) {
+    pub(crate) fn checking(&self) -> (Option<(PathBuf, u64, u64)>, Duration) {
         let checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
-        (checks.file.is_some(), checks.total_elapsed())
+        (checks.file.clone(), checks.total_elapsed())
     }
 
     pub(crate) fn download(&self) -> Option<(PathBuf, u64, u64)> {

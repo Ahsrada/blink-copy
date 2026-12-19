@@ -352,7 +352,12 @@ fn compare(ui: &mut impl Frame, c: &crate::transfer::Conflict, y: i32) -> io::Re
 // Keep the row in place between files, including the switch from a OneDrive
 // download to the corresponding copy. Neither changes the overall progress bar.
 fn file_progress(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
-    if let Some((name, sent, total)) = s.download.as_ref().or(s.current_file.as_ref()) {
+    if let Some((name, sent, total)) = s
+        .download
+        .as_ref()
+        .or(s.checking.as_ref())
+        .or(s.current_file.as_ref())
+    {
         let file_name = name.file_name().unwrap_or_default().to_string_lossy();
         ui.text(Current, &file_name);
         ui.place(Current, 20, y, 408, 16);
@@ -361,6 +366,8 @@ fn file_progress(ui: &mut impl Frame, s: &Snapshot, y: i32) -> i32 {
         ui.place(FileBar, 20, y + 18, 408, 5);
         let stage = if s.download.is_some() {
             "OneDrive 다운로드"
+        } else if s.checking.is_some() {
+            "현재 파일 검증"
         } else if !s.download_elapsed.is_zero() {
             "현재 파일 복사"
         } else {
@@ -471,6 +478,25 @@ fn route(s: &Snapshot) -> String {
 }
 
 pub(super) const GRAPH_HEIGHT: i32 = 80;
+pub(super) const BAR_HEIGHT: i32 = 4;
+const CHECK_LABEL_MIN: u64 = 64 << 20;
+
+fn large_check(s: &Snapshot) -> Option<u32> {
+    s.checking
+        .as_ref()
+        .filter(|(_, _, total)| *total >= CHECK_LABEL_MIN)
+        .map(|(_, checked, total)| fraction(*checked, *total))
+}
+
+pub(super) fn side_work(s: &Snapshot) -> Option<u32> {
+    if s.status.is_finished() {
+        return None;
+    }
+    s.download
+        .as_ref()
+        .map(|(_, done, total)| fraction(*done, *total))
+        .or_else(|| large_check(s))
+}
 
 pub(super) fn job(
     ui: &mut impl Frame,
@@ -518,7 +544,9 @@ pub(super) fn job(
     };
     let rate = if done {
         format!("평균 {}/s", size(s.average_speed as u64))
-    } else if s.status == Status::Running && s.speed > 0. && !s.checking {
+    } else if let Some(checked) = large_check(s).filter(|_| s.status == Status::Running) {
+        format!("현재 파일 검증 {}%", checked / 10)
+    } else if s.status == Status::Running && s.speed > 0. {
         format!("{}/s", size(s.speed as u64))
     } else {
         String::new()
@@ -528,7 +556,7 @@ pub(super) fn job(
     ui.place(Graph, 20, y, 408, GRAPH_HEIGHT);
     y += GRAPH_HEIGHT;
     ui.bar(Bar, pct);
-    ui.place(Bar, 20, y + 8, 408, 8);
+    ui.place(Bar, 20, y + 3, 408, BAR_HEIGHT + 3);
     let count = if s.totals_known {
         format!(
             "{} / {}개 완료  ·  {} / {}",
@@ -551,7 +579,7 @@ pub(super) fn job(
         )
     };
     ui.text(Count, &count);
-    ui.place(Count, 20, y + 26, 293, 24);
+    ui.place(Count, 20, y + 16, 293, 24);
     let duration = if done {
         format!("경과 {}", time(s.elapsed))
     } else {
@@ -560,8 +588,8 @@ pub(super) fn job(
             .unwrap_or_default()
     };
     ui.text(DurationLabel, &duration);
-    ui.place(DurationLabel, 316, y + 26, 112, 24);
-    let mut top = y + 56;
+    ui.place(DurationLabel, 316, y + 16, 112, 24);
+    let mut top = y + 46;
     if !done && (s.download.is_some() || !s.download_elapsed.is_zero()) {
         top = file_progress(ui, s, top);
     }

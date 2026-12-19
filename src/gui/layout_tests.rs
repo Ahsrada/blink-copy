@@ -75,7 +75,7 @@ impl Frame for Layout {
             assert_eq!(h, scale(80, self.dpi));
             let [left, top, width, bar_height] = self.rect(Bar).unwrap();
             assert_eq!((left, width), (x, w));
-            assert!((top - y - h - scale(8, self.dpi)).abs() <= 1);
+            assert!((top - y - h - scale(3, self.dpi)).abs() <= 1);
             assert!(top + bar_height <= self.rect(Count).unwrap()[1]);
         }
         let width = if self.rect(Summary).is_some() || self.rect(Graph).is_some() {
@@ -110,7 +110,7 @@ fn sample() -> Snapshot {
         bytes: 20,
         current_bytes: 10,
         verifying: false,
-        checking: false,
+        checking: None,
         total_files: 8,
         total_bytes: 100,
         skipped: 1,
@@ -344,4 +344,21 @@ fn no_completion_before_publication_or_silent_exit_on_skips() {
     s.skipped = 0;
     s.skipped_bytes = 0;
     assert!(clean_success(&s));
+}
+
+#[test]
+fn large_file_verification_shows_its_own_progress() -> io::Result<()> {
+    let mut ui = Layout {
+        dpi: 96,
+        ..Layout::default()
+    };
+    let mut s = sample();
+    s.verifying = true;
+    s.current_file = None;
+    s.checking = Some((r"D:\a.bin".into(), 37 << 20, 100 << 20));
+    header(&mut ui, Page::Jobs, true, false);
+    job(&mut ui, &s, true, std::slice::from_ref(&s))?;
+    assert_eq!(ui.bars, [(Bar, 500), (FileBar, 370)]);
+    assert!(ui.file_rate.starts_with("현재 파일 검증   37%"));
+    Ok(())
 }

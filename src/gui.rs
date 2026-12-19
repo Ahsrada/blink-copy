@@ -190,7 +190,7 @@ impl App {
                 0 => return Ok(()),
                 _ => {}
             }
-            let mut update = msg.message == WM_TIMER && self.polling;
+            let mut update = msg.message == WM_TIMER && msg.wParam == native::TICK && self.polling;
             if let Some(shortcut) = self.ui.key(&msg) {
                 // Ignore auto-repeat for operations such as Start and Cancel.
                 if let native::Shortcut::Command(id) = shortcut

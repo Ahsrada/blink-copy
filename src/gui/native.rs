@@ -33,7 +33,8 @@ const PROGRESS: *const u16 = w!("BlinkCopy.Progress");
 const FIRST_ID: usize = 100;
 pub(super) const WIDTH: i32 = 520;
 pub(super) const PROGRESS_WIDTH: i32 = 448;
-const TICK: usize = 1;
+pub(super) const TICK: usize = 1;
+const MOTION: usize = 2;
 // Application-defined system menu commands. The low four bits are reserved.
 const NEW_JOB: usize = 0x1100;
 const CANCEL_ONE: usize = 0x1110;
@@ -233,6 +234,18 @@ fn brush(dc: HDC, color: u32) -> HBRUSH {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     let colors = COLORS.get();
     let event = match msg {
+        WM_TIMER if wp == MOTION => {
+            unsafe {
+                if !graph::advance() {
+                    KillTimer(hwnd, MOTION);
+                }
+                for id in [Id::Graph, Id::Bar] {
+                    let child = GetDlgItem(hwnd, (FIRST_ID + id as usize) as i32);
+                    InvalidateRect(child, null(), 0);
+                }
+            }
+            return 0;
+        }
         WM_CLOSE => Event::Close(hwnd),
         id if id >= 0xc000 && id == TASKBAR_CREATED.get() => Event::TaskbarCreated(hwnd),
         WM_SYSCOMMAND if wp & !15 == NEW_JOB => Event::Menu(hwnd, Id::NewJob),
@@ -765,8 +778,18 @@ impl Window {
     }
 
     pub(super) fn set_plot(&self, samples: &[history::Sample], s: &Snapshot) {
-        if graph::update(samples, s.status, view::position(s), s.download.is_some()) {
+        if graph::update(
+            s.id,
+            samples,
+            s.status,
+            view::position(s),
+            s.download.is_some(),
+            view::side_work(s),
+        ) {
             unsafe {
+                if graph::start() {
+                    SetTimer(self.progress, MOTION, 10, None);
+                }
                 InvalidateRect(self.handle(Id::Graph), null(), 0);
             }
         }

@@ -2,22 +2,115 @@
 //! never the borrowed DC or a reference to the queue.
 use super::*;
 use history::Sample;
+use std::time::Instant;
 use view::GRAPH_HEIGHT;
 
 const PLOT_TOP: i32 = 38;
 
+const PACE: f64 = 14.;
+
+#[derive(Clone, Copy, Default)]
+struct Ease {
+    value: f64,
+    velocity: f64,
+}
+
+impl Ease {
+    fn at(value: f64) -> Self {
+        Self {
+            value,
+            velocity: 0.,
+        }
+    }
+
+    fn step(&mut self, target: f64, seconds: f64, close: f64) -> bool {
+        let offset = self.value - target;
+        if offset.abs() <= close && self.velocity.abs() <= close * PACE {
+            *self = Self::at(target);
+            return false;
+        }
+        let drift = (self.velocity + PACE * offset) * seconds;
+        let fade = (-PACE * seconds).exp();
+        let next = (offset + drift) * fade;
+        if next * offset < 0. {
+            *self = Self::at(target);
+        } else {
+            self.value = target + next;
+            self.velocity = (self.velocity - PACE * drift) * fade;
+        }
+        true
+    }
+}
+
+#[derive(Default)]
 struct Plot {
+    job: JobId,
     samples: Vec<Sample>,
     note: &'static str,
     position: u32,
+    tip: Ease,
+    peak: Ease,
+    levels: Vec<Ease>,
+    work: Option<(u32, Ease)>,
+    frame: Option<Instant>,
+}
+
+impl Plot {
+    fn top(&self) -> f64 {
+        self.samples.iter().map(|p| p.speed).fold(0., f64::max)
+    }
+
+    fn settle(&mut self) {
+        self.tip = Ease::at(self.position.into());
+        self.peak = Ease::at(self.top());
+        self.levels.clear();
+        self.levels
+            .extend(self.samples.iter().map(|p| Ease::at(p.speed)));
+        if let Some((target, shown)) = &mut self.work {
+            *shown = Ease::at((*target).into());
+        }
+        self.frame = None;
+    }
+
+    fn step(&mut self, seconds: f64) -> bool {
+        let top = self.top();
+        let close = top * 0.002;
+        let mut moving = self.tip.step(self.position.into(), seconds, 0.05);
+        moving |= self.peak.step(top, seconds, close);
+        for (level, sample) in self.levels.iter_mut().zip(&self.samples) {
+            moving |= level.step(sample.speed, seconds, close);
+        }
+        if let Some((target, shown)) = &mut self.work {
+            moving |= shown.step((*target).into(), seconds, 0.05);
+        }
+        moving
+    }
+
+    fn shown(&self) -> Vec<Sample> {
+        self.samples
+            .iter()
+            .zip(&self.levels)
+            .map(|(sample, level)| Sample {
+                speed: level.value,
+                ..*sample
+            })
+            .collect()
+    }
 }
 
 thread_local! {
-    static PLOT: RefCell<Plot> = const { RefCell::new(Plot {samples:Vec::new(), note:"", position:0}) };
+    static PLOT: RefCell<Plot> = RefCell::default();
     static BUFFER: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
 }
 
-pub(super) fn update(samples: &[Sample], status: Status, position: u32, downloading: bool) -> bool {
+pub(super) fn update(
+    job: JobId,
+    samples: &[Sample],
+    status: Status,
+    position: u32,
+    downloading: bool,
+    work: Option<u32>,
+) -> bool {
     let note = match status {
         Status::Queued => "작업 시작 대기 중",
         Status::Running if downloading => "다운로드 후 복사 속도를 표시합니다.",
@@ -28,15 +121,71 @@ pub(super) fn update(samples: &[Sample], status: Status, position: u32, download
     // Cancellation can retire in-flight bytes between meter samples.
     let samples = &samples[..samples.partition_point(|p| p.position <= position)];
     PLOT.with_borrow_mut(|plot| {
-        let changed = plot.position != position || plot.note != note;
+        let changed = plot.job != job
+            || plot.position != position
+            || plot.note != note
+            || plot.samples != samples
+            || plot.work.map(|(target, _)| target) != work;
+        if !changed {
+            return false;
+        }
         plot.position = position;
         plot.note = note;
-        if plot.samples == samples {
-            return changed;
-        }
+        plot.work = work.map(|target| {
+            let shown = match plot.work {
+                Some((before, shown)) if before <= target => shown,
+                _ => Ease::default(),
+            };
+            (target, shown)
+        });
         plot.samples.clear();
         plot.samples.extend_from_slice(samples);
+        if plot.job != job {
+            plot.job = job;
+            plot.settle();
+        } else {
+            if plot.peak.value == 0. {
+                plot.peak = Ease::at(plot.top());
+            }
+            let level = plot.levels.last().copied().unwrap_or_default();
+            plot.levels.resize(samples.len(), level);
+        }
         true
+    })
+}
+
+pub(super) fn start() -> bool {
+    PLOT.with_borrow_mut(|plot| {
+        let mut enabled = 1i32;
+        unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
+        }
+        if enabled == 0 {
+            plot.settle();
+            return false;
+        }
+        plot.frame.replace(Instant::now()).is_none()
+    })
+}
+
+pub(super) fn advance() -> bool {
+    PLOT.with_borrow_mut(|plot| {
+        let now = Instant::now();
+        let Some(before) = plot.frame.replace(now) else {
+            return false;
+        };
+        let moving = plot.step((now - before).as_secs_f64());
+        if !moving {
+            plot.frame = None;
+        }
+        moving
+    })
+}
+
+pub(super) fn bars() -> (u32, Option<u32>) {
+    PLOT.with_borrow(|plot| {
+        let round = |shown: Ease| shown.value.round() as u32;
+        (round(plot.tip), plot.work.map(|(_, shown)| round(shown)))
     })
 }
 
@@ -62,7 +211,14 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT, colors: Colors) {
     }
     pixels.resize(count, 0);
     let empty = PLOT.with_borrow(|plot| {
-        paint(&mut pixels, width, &plot.samples, plot.position, colors);
+        paint(
+            &mut pixels,
+            width,
+            &plot.shown(),
+            plot.peak.value,
+            plot.tip.value,
+            colors,
+        );
         plot.samples.is_empty().then_some(plot.note)
     });
 
@@ -154,7 +310,7 @@ fn labels(dc: HDC, caption: &[u16], colors: Colors, dpi: u32, empty: Option<&str
     }
 }
 
-fn mix(base: u32, ink: u32, alpha: f32) -> u32 {
+pub(super) fn mix(base: u32, ink: u32, alpha: f32) -> u32 {
     let weight = (alpha.clamp(0., 1.) * 256.) as u32;
     // Red and blue have a spare byte between them for the intermediate sum.
     let blend = |mask: u32| (((base & mask) * (256 - weight) + (ink & mask) * weight) >> 8) & mask;
@@ -163,7 +319,14 @@ fn mix(base: u32, ink: u32, alpha: f32) -> u32 {
 
 type Point = (f32, f32);
 
-fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, colors: Colors) {
+fn paint(
+    pixels: &mut [u32],
+    width: usize,
+    samples: &[Sample],
+    peak: f64,
+    position: f64,
+    colors: Colors,
+) {
     let height = pixels.len() / width;
     // rgb swaps red and blue in both directions: COLORREF to DIB here.
     let field = rgb(colors.field);
@@ -193,7 +356,7 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
         let offset = y * width;
         pixels[offset + 1..offset + width - 1].fill(grid(y));
     }
-    if samples.is_empty() || position == 0 {
+    if samples.is_empty() || position <= 0. {
         return;
     }
 
@@ -204,21 +367,34 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
     let ceiling = height as f32 * PLOT_TOP as f32 / GRAPH_HEIGHT as f32;
     let inset = 4.5 * scale;
     let bottom = height as f32 - 1. - inset;
-    let peak = samples.iter().map(|p| p.speed).fold(0., f64::max);
-    let x_at = |pos| progress_width(width as i32, pos).clamp(1, width as i32 - 1) as f32;
+    let x_at = |pos: f64| (width as f64 * pos / 1000.).clamp(1., width as f64 - 1.) as f32;
 
     // The first reading covers the initial interval. The UI refreshes more
     // often than the speed meter, so hold its latest reading up to the bar.
-    let last = samples.len() + 1;
+    let reached = samples.partition_point(|p| f64::from(p.position) < position);
+    let before = samples[reached.saturating_sub(1)];
+    let end_speed = match samples.get(reached) {
+        Some(next) if reached > 0 => {
+            let start = f64::from(before.position);
+            let part = (position - start) / (f64::from(next.position) - start);
+            before.speed + (next.speed - before.speed) * part
+        }
+        _ => before.speed,
+    };
+    let last = reached + 1;
     let point = |i: usize| {
         let (pos, speed) = if i == 0 {
-            (0, samples[0].speed)
+            (0., samples[0].speed)
         } else if i == last {
-            (position, samples[samples.len() - 1].speed)
+            (position, end_speed)
         } else {
-            (samples[i - 1].position, samples[i - 1].speed)
+            (f64::from(samples[i - 1].position), samples[i - 1].speed)
         };
-        let level = if peak > 0. { (speed / peak) as f32 } else { 0. };
+        let level = if peak > 0. {
+            (speed / peak).min(1.) as f32
+        } else {
+            0.
+        };
         (x_at(pos), bottom - level * (bottom - ceiling) * 0.92)
     };
 
@@ -238,7 +414,7 @@ fn paint(pixels: &mut [u32], width: usize, samples: &[Sample], position: u32, co
         stroke(pixels, width, point(i), point(i + 1), 0.5, ink);
     }
     let end = point(last);
-    if position < 1000 {
+    if position < 1000. {
         for y in end.1.ceil() as usize..height - 1 {
             let pixel = &mut pixels[y * width + end.0 as usize];
             *pixel = mix(*pixel, ink, 0.45);
@@ -291,16 +467,16 @@ mod tests {
                 speed: 5.,
             },
         ];
-        assert!(update(&data, Status::Running, 400, false));
-        assert!(update(&data, Status::Running, 500, false));
-        assert!(!update(&data, Status::Running, 500, false));
+        assert!(update(1, &data, Status::Running, 400, false, None));
+        assert!(update(1, &data, Status::Running, 500, false, None));
+        assert!(!update(1, &data, Status::Running, 500, false, None));
         for colors in [LIGHT, DARK] {
             for (width, height) in [(408, 80), (510, 100), (612, 120), (816, 160)] {
                 let mut grid = vec![0; width * height];
-                paint(&mut grid, width, &[], 0, colors);
+                paint(&mut grid, width, &[], 0., 0., colors);
                 let mut plot = grid.clone();
                 for pos in [400, 500, 768, 1000] {
-                    paint(&mut plot, width, &data, pos, colors);
+                    paint(&mut plot, width, &data, 10., pos.into(), colors);
                     let edge = width * pos as usize / 1000;
                     let radius = width * 4 / 408;
                     let last = plot
@@ -338,7 +514,37 @@ mod tests {
                 speed: 100.,
             },
         ];
-        update(&samples, Status::Cancelled, 300, false);
+        update(1, &samples, Status::Cancelled, 300, false, None);
         PLOT.with_borrow(|plot| assert_eq!(plot.samples, &samples[..1]));
+    }
+
+    #[test]
+    fn motion_is_gradual_and_settles_on_the_exact_values() {
+        let mut data = vec![Sample {
+            position: 100,
+            speed: 10.,
+        }];
+        update(7, &data, Status::Running, 100, false, None);
+        data.push(Sample {
+            position: 300,
+            speed: 40.,
+        });
+        update(7, &data, Status::Running, 300, false, None);
+        PLOT.with_borrow_mut(|plot| {
+            assert_eq!((plot.tip.value, plot.levels[1].value), (100., 10.));
+            let mut before = 100.;
+            let mut frames = 0;
+            while plot.step(0.016) {
+                assert!(plot.tip.value >= before && plot.tip.value <= 300.);
+                assert!(plot.levels[1].value <= plot.peak.value + 0.1);
+                assert!(plot.tip.value - before < 20.);
+                before = plot.tip.value;
+                frames += 1;
+                assert!(frames < 60);
+            }
+            assert_eq!(plot.tip.value, 300.);
+            assert_eq!(plot.shown(), data);
+            assert_eq!(plot.peak.value, 40.);
+        });
     }
 }

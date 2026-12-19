@@ -104,7 +104,7 @@ mod tests {
             bytes: ms.min(999),
             current_bytes: 0,
             verifying: false,
-            checking: false,
+            checking: None,
             total_files: 1,
             total_bytes: 1000,
             skipped: 0,

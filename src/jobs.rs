@@ -53,7 +53,7 @@ pub struct Snapshot {
     pub bytes: u64,
     pub current_bytes: u64,
     pub verifying: bool,
-    pub checking: bool,
+    pub checking: Option<(PathBuf, u64, u64)>,
     pub total_files: u64,
     pub total_bytes: u64,
     pub skipped: u64,
