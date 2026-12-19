@@ -29,7 +29,7 @@ Windows 10 Enterprise 22H2 x64 빌드 19045.6456, explorer.exe 10.0.19041.4522, 
 
 ## 2. 단일 Rust EXE가 확인할 수 있는 범위
 
-[explorer_probe](https://github.com/Ahsrada/blink-copy/blob/2cdafd7/examples/explorer_probe.rs)는 Windows의 COM 클라이언트로 실행된다. 별도 DLL, COM 서버 등록, 메뉴, 상주 프로세스 없이 `IShellWindows → IShellBrowser → IFolderView`로 현재 폴더를 조회했다. 전경 창과 포커스를 조회 전후에 대조하고 파일 목록의 포커스가 한 뷰에만 속하는지 검사했다. 경로와 클립보드 내용은 출력하지 않는다.
+[explorer_probe](https://github.com/Ahsrada/blink-copy/blob/693676d/examples/explorer_probe.rs)는 Windows의 COM 클라이언트로 실행된다. 별도 DLL, COM 서버 등록, 메뉴, 상주 프로세스 없이 `IShellWindows → IShellBrowser → IFolderView`로 현재 폴더를 조회했다. 전경 창과 포커스를 조회 전후에 대조하고 파일 목록의 포커스가 한 뷰에만 속하는지 검사했다. 경로와 클립보드 내용은 출력하지 않는다.
 
 | 탐색기 2개가 열린 상황 | 지정한 폴더와 일치하는 뷰 | 포커스를 인정한 뷰 | 대상 후보 |
 |---|---:|---:|---|
@@ -39,7 +39,7 @@ Windows 10 Enterprise 22H2 x64 빌드 19045.6456, explorer.exe 10.0.19041.4522, 
 
 이 결과는 **실행된 EXE가 대상을 찾는 단계**까지다. Ctrl+V로 EXE가 저절로 실행되지는 않는다. 포커스가 같은 상태에서도 탐색 경로가 바뀔 수 있다. 실제 인수 시에는 대상 폴더의 동일성, 클립보드 일련번호와 파일 형식, 복사·이동 의도를 다시 확인해야 한다. 판정이 모호하면 Windows에 맡기고, 한 번 쓰기를 시작한 뒤에는 Windows로 재실행하지 않는다.
 
-[drop_probe](https://github.com/Ahsrada/blink-copy/blob/2cdafd7/examples/drop_probe.rs)는 자체 비표시 창 하나에 서로 다른 두 폴더의 `IDropTarget`을 차례로 등록했다. 첫 등록은 성공했고 두 번째는 `DRAGDROP_E_ALREADYREGISTERED`(`0x80040101`)였다. 기존 등록을 해제한 뒤 재등록은 성공했다. 마지막 해제 후 창을 파괴했다. [RegisterDragDrop 사양](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop)과 일치한다. 탐색기 창의 등록은 건드리지 않았다.
+[drop_probe](https://github.com/Ahsrada/blink-copy/blob/693676d/examples/drop_probe.rs)는 자체 비표시 창 하나에 서로 다른 두 폴더의 `IDropTarget`을 차례로 등록했다. 첫 등록은 성공했고 두 번째는 `DRAGDROP_E_ALREADYREGISTERED`(`0x80040101`)였다. 기존 등록을 해제한 뒤 재등록은 성공했다. 마지막 해제 후 창을 파괴했다. [RegisterDragDrop 사양](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop)과 일치한다. 탐색기 창의 등록은 건드리지 않았다.
 
 기존 드롭 대상 위에 하나를 추가 등록하는 방식은 쓸 수 없다. 레지스트리의 정적 명령만으로 기본 붙여넣기와 좌우 드래그를 일괄 전환하거나, 상주 EXE 하나로 모든 입력을 안전하게 처리할 수 있다는 근거도 얻지 못했다. Blink의 전역 키보드 훅, 입력 차단, 기본값 변경은 시험하지 않았다.
 
@@ -83,7 +83,7 @@ Saetta를 끈 채 탐색기에서 C를 잘라내어 붙여넣고 **이동 취소
 
 ### 재현
 
-`explorer_probe`와 `drop_probe`는 저장소에서 제거했다. 커밋 `2cdafd7`의 프로젝트 루트에서 다음 명령으로 세 예제를 빌드할 수 있다. 배포 EXE와 별개이며 추가 의존성은 없다.
+`explorer_probe`와 `drop_probe`는 저장소에서 제거했다. 커밋 `693676d`의 프로젝트 루트에서 다음 명령으로 세 예제를 빌드할 수 있다. 배포 EXE와 별개이며 추가 의존성은 없다.
 
 ```powershell
 .\rust.cmd cargo build --frozen --example explorer_probe --example drop_probe --example undo_probe

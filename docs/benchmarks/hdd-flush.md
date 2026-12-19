@@ -4,7 +4,7 @@
 
 ## 분리 시험
 
-2026-12-18에 [진단 프로그램](https://github.com/Ahsrada/blink-copy/blob/2cdafd7/examples/hdd_flush.rs)으로 확인했다. E의 원본을 D의 새 대상에 복사하고, 대상의 모든 파일을 같은 순서로 다시 열어 `sync_all`을 호출했다. 변경 없이 같은 절차를 바로 반복해 두 번째 대기 시간도 기록했다. 기본 옵션과 `COPY_FILE_NO_BUFFERING`을 번갈아 적용했다. 두 시험 모두 동일한 원본 잠금, 작업자 1개, 임시 파일과 이름 반영을 사용했다. USB 내부 비교가 진행되는 동안 E와 D만 사용했다.
+2026-12-18에 [진단 프로그램](https://github.com/Ahsrada/blink-copy/blob/693676d/examples/hdd_flush.rs)으로 확인했다. E의 원본을 D의 새 대상에 복사하고, 대상의 모든 파일을 같은 순서로 다시 열어 `sync_all`을 호출했다. 변경 없이 같은 절차를 바로 반복해 두 번째 대기 시간도 기록했다. 기본 옵션과 `COPY_FILE_NO_BUFFERING`을 번갈아 적용했다. 두 시험 모두 동일한 원본 잠금, 작업자 1개, 임시 파일과 이름 반영을 사용했다. USB 내부 비교가 진행되는 동안 E와 D만 사용했다.
 
 아래는 [복사 12건](hdd-flush.csv)의 조건별 3회 중앙값이다. 모든 시간 단위는 ms다. 합계는 각 회차의 복사와 첫 번째 쓰기 대기 시간을 합산한 뒤 중앙값을 계산했다. 진단 프로그램 내부에서 엔진을 호출하므로 프로세스 시작 시간은 포함하지 않는다.
 
@@ -28,7 +28,7 @@
 
 **기본 설정을 유지한다.** 버퍼링을 끄면 시험 도구가 복사 뒤에 강제로 동기화하는 경우에는 합계가 줄지만 일반 복사 완료 시간은 늘어났다. 실제 혼합 이동에서는 약 30% 느려졌다. [CopyFile2 매개변수 문서](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-copyfile2_extended_parameters)는 이 옵션을 대형 파일에 권장하며 사용 중 일시정지를 권장하지 않는다. 데이터 보호와 일시정지는 유지하고, 버퍼링을 끈 코드는 진단 프로그램으로 한정했다.
 
-진단 프로그램은 저장소에서 제거했다. 커밋 `2cdafd7`에서 다음 명령으로 재현한다.
+진단 프로그램은 저장소에서 제거했다. 커밋 `693676d`에서 다음 명령으로 재현한다.
 
 ```powershell
 .\rust.cmd cargo build --frozen --release --example hdd_flush

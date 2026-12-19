@@ -4,7 +4,7 @@
 
 | 환경 | 값 |
 | --- | --- |
-| 커밋 | `6433caab43568f0152cf962decac0d5fa9f7920a` |
+| 커밋 | `8c00efb8f3eea5d077f5d78a268e44117a3e1dfb` |
 | 호스트 | Windows 11 Home x64, 빌드 26300, 탐색기 파일 버전 10.0.26100.10068 |
 | Rust | 1.100.1, `x86_64-pc-windows-gnu` |
 | 볼륨 | NVMe SSD의 NTFS `C:`와 그 안에 만든 2GB 가상 디스크(VHDX). 볼륨 시험은 `D:` 하나, 볼륨 간 충돌 시험은 NTFS `D:`와 `E:`, 마지막 시험은 NTFS `D:`·`E:`와 FAT32 `F:` |
