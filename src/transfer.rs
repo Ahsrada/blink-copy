@@ -12,6 +12,7 @@ pub(crate) mod fsops;
 mod onedrive;
 #[path = "transfer/parallel.rs"]
 mod parallel;
+pub(crate) const LARGE: u64 = 64 << 20;
 #[cfg(test)]
 #[path = "transfer/selection_tests.rs"]
 mod selection_tests;
@@ -534,7 +535,7 @@ impl<F: Resolver> Job<'_, F> {
                     Err(e) if e.kind() == ErrorKind::NotFound => {}
                     Err(e) => return Err(issue(e.kind(), &target, &e.to_string())),
                 }
-                let (pin, info) = copy::pin(source, FILE_SHARE_READ).inspect_err(|e| {
+                let (pin, info) = copy::peek(source).inspect_err(|e| {
                     self.state
                         .remember_failure(source, &target, Some(root.source.id), None, e);
                 })?;
@@ -984,15 +985,16 @@ impl<F: Resolver> Job<'_, F> {
         let (pin, info) = if synced {
             onedrive::prepare(src, &Selected::new(id, meta), self.state)?
         } else {
-            let (pin, info) = copy::pin(
-                src,
-                FILE_SHARE_READ
-                    | if meta.is_dir() && !planned_copy {
-                        FILE_SHARE_WRITE
-                    } else {
-                        0
-                    },
-            )?;
+            let (pin, info) = if planned_copy && meta.is_file() {
+                copy::peek(src)?
+            } else {
+                let sharing = if meta.is_dir() && !planned_copy {
+                    FILE_SHARE_WRITE
+                } else {
+                    0
+                };
+                copy::pin(src, FILE_SHARE_READ | sharing)?
+            };
             if win32::handle_id(&pin)? != id
                 || info.is_dir() != meta.is_dir()
                 || root.is_some_and(|r| r.source != Selected::new(id, &info))
@@ -1055,6 +1057,7 @@ impl<F: Resolver> Job<'_, F> {
             approval.map(Approval::file).transpose()?,
             self.state,
             moving || synced || self.req.verify,
+            false,
             info.len(),
         )?;
         self.published.insert(dest_id);
@@ -1138,14 +1141,27 @@ pub(crate) fn run_resolved(
         job.transfer(&roots)?;
         // Cross-volume files and merged directories retain their sources until
         // every selected item is safely published. Children precede directories.
-        for item in job.pending {
-            item.finish(state)?;
+        let files = job.pending.partition_point(|item| !item.dir);
+        let (files, directories) = job.pending.split_at(files);
+        let mut removed = |item: &staged::Removal| {
             if item.target.parent() == Some(dest.as_path()) {
                 (job.changed)(Change::Removed {
                     source: &item.source,
                     directory: item.dir,
                 });
             }
+        };
+        if parallel::independent(files) && destination.pool_limit(&files[0].source) == u64::MAX {
+            parallel::remove(files, state, &mut removed)?;
+        } else {
+            for item in files {
+                item.finish(false, state)?;
+                removed(item);
+            }
+        }
+        for item in directories {
+            item.finish(false, state)?;
+            removed(item);
         }
         state.links_result()
     })();

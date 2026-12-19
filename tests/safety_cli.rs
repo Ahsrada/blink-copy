@@ -301,7 +301,7 @@ fn killed_copy_never_publishes_partial_data_and_retry_keeps_unowned_stages() -> 
 }
 
 #[test]
-fn racing_destination_survives_and_active_source_stays_pinned() -> io::Result<()> {
+fn racing_destination_survives_and_active_source_denies_writers() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let dest = fixture.dir("dest")?;
     for len in [16, 65_537] {
@@ -313,20 +313,45 @@ fn racing_destination_survives_and_active_source_stays_pinned() -> io::Result<()
         fs::write(stream(&source), b"original stream")?;
         let (pause, mut child) = pause_on_stream(&source, &dest)?;
         let write = File::options().write(true).open(&source);
-        let rename = fs::rename(&source, source.with_extension("other"));
         let conflict = fs::write(&target, b"late").and_then(|()| fs::write(&target, b"newer"));
         drop(pause);
         let status = child.wait()?;
         conflict?;
         assert_eq!(status.code(), Some(1));
         assert!(write.is_err());
-        assert!(rename.is_err());
         assert_eq!(fs::read(&target)?, b"newer");
         assert!(fs::read(&source)? == data);
         assert_eq!(fs::read(stream(&source))?, b"original stream");
         File::options().write(true).open(source)?;
     }
     assert_eq!(fs::read_dir(dest)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn source_renamed_or_replaced_during_copy_is_never_published() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let dest = fixture.dir("dest")?;
+    for (name, replaced) in [("renamed.bin", false), ("replaced.bin", true)] {
+        let source = fixture.0.join(name);
+        let moved = source.with_extension("other");
+        fs::write(&source, vec![42; 65_537])?;
+        fs::write(stream(&source), b"original stream")?;
+        let (pause, mut child) = pause_on_stream(&source, &dest)?;
+        let rename = fs::rename(&source, &moved);
+        if replaced {
+            fs::write(&source, vec![7; 65_537])?;
+            fs::write(stream(&source), b"other stream")?;
+        }
+        drop(pause);
+        let status = child.wait()?;
+        rename?;
+        assert_eq!(status.code(), Some(1));
+        assert!(fs::read(&moved)? == vec![42; 65_537]);
+        assert_eq!(fs::read(stream(&moved))?, b"original stream");
+        assert_eq!(source.try_exists()?, replaced);
+        assert_eq!(fs::read_dir(&dest)?.count(), 0);
+    }
     Ok(())
 }
 

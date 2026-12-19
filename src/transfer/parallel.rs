@@ -1,7 +1,7 @@
 use super::*;
 use std::{
     collections::BTreeSet,
-    sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool, mpsc},
     thread,
 };
 
@@ -19,14 +19,21 @@ struct Pinned {
 
 impl Pinned {
     fn publish(&self, state: &Progress) -> io::Result<FileId> {
-        staged::publish_copy(&self.source, &self.target, None, state, true, self.bytes).map_err(
-            |e| {
-                if !fsops::preserve_on_error(&e) {
-                    state.remember_failure(&self.source, &self.target, Some(self.id), None, &e);
-                }
-                issue(e.kind(), &self.source, &e.to_string())
-            },
+        staged::publish_copy(
+            &self.source,
+            &self.target,
+            None,
+            state,
+            true,
+            true,
+            self.bytes,
         )
+        .map_err(|e| {
+            if !fsops::preserve_on_error(&e) {
+                state.remember_failure(&self.source, &self.target, Some(self.id), None, &e);
+            }
+            issue(e.kind(), &self.source, &e.to_string())
+        })
     }
 
     fn committed(self, job: &mut Job<'_, impl Resolver>, id: FileId) {
@@ -52,6 +59,72 @@ impl Pinned {
     }
 }
 
+pub(super) fn independent(files: &[staged::Removal]) -> bool {
+    let mut seen = HashSet::new();
+    files.len() >= copy::BATCH_MIN && files.iter().all(|file| seen.insert(file.source_id))
+}
+
+pub(super) fn remove(
+    files: &[staged::Removal],
+    state: &Progress,
+    mut removed: impl FnMut(&staged::Removal),
+) -> io::Result<()> {
+    let next = Mutex::new(files.iter());
+    let stop = AtomicBool::new(false);
+    let (send, results) = mpsc::channel();
+    thread::scope(|scope| {
+        for index in 0..WORKERS {
+            let send = send.clone();
+            let (next, stop) = (&next, &stop);
+            let worker = move || {
+                while !stop.load(Relaxed) {
+                    let item = next.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some(item) = item else { break };
+                    let result = item.finish(true, state);
+                    if result.is_err() {
+                        stop.store(true, Relaxed);
+                    }
+                    let _ = send.send((item, result));
+                }
+            };
+            if let Err(error) = thread::Builder::new().spawn_scoped(scope, worker) {
+                if index == 0 {
+                    return Err(error);
+                }
+                break;
+            }
+        }
+        drop(send);
+        let mut errors = Vec::new();
+        for (item, result) in results {
+            match result {
+                Ok(()) => removed(item),
+                Err(error) => errors.push(error),
+            }
+        }
+        combined(errors)
+    })
+}
+
+fn combined(errors: Vec<Error>) -> io::Result<()> {
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let kind = errors
+        .iter()
+        .map(Error::kind)
+        .find(|kind| *kind != ErrorKind::Interrupted)
+        .unwrap_or(ErrorKind::Interrupted);
+    Err(Error::new(
+        kind,
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ))
+}
+
 type Task = (Pinned, mpsc::Sender<(Pinned, io::Result<FileId>)>);
 
 pub(super) struct Pool<'s, 'env> {
@@ -62,6 +135,7 @@ pub(super) struct Pool<'s, 'env> {
     names: BTreeSet<copy::Name>,
     parents: Vec<File>,
     parallel: Option<bool>,
+    limit: Option<u64>,
 }
 
 impl<'s, 'env> Pool<'s, 'env> {
@@ -74,6 +148,7 @@ impl<'s, 'env> Pool<'s, 'env> {
             names: BTreeSet::new(),
             parents: Vec::new(),
             parallel: None,
+            limit: None,
         }
     }
 
@@ -84,7 +159,7 @@ impl<'s, 'env> Pool<'s, 'env> {
 
     pub fn eligible(&mut self, job: &Job<'_, impl Resolver>, src: &Path, item: &Selected) -> bool {
         !item.directory
-            && item.len <= copy::SMALL_LIMIT
+            && item.len < LARGE
             && match job.req.operation {
                 Operation::Move => !win32::same_volume(&item.id, &job.destination.id),
                 Operation::Copy => job.req.verify,
@@ -94,6 +169,11 @@ impl<'s, 'env> Pool<'s, 'env> {
             && *self
                 .parallel
                 .get_or_insert_with(|| crate::storage::parallel_small_files(&job.destination.path))
+            && (item.len <= copy::SMALL_LIMIT
+                || item.len
+                    <= *self
+                        .limit
+                        .get_or_insert_with(|| job.destination.pool_limit(src)))
     }
 
     pub fn overlaps(&self, src: &Path, target: &Path) -> bool {
@@ -163,7 +243,7 @@ impl<'s, 'env> Pool<'s, 'env> {
             let worker = move || loop {
                 let next = receive
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .recv();
                 let Ok((file, reply)) = next else { break };
                 if stop.load(Relaxed) {
@@ -208,21 +288,7 @@ impl<'s, 'env> Pool<'s, 'env> {
                     Err(e) => errors.push(e),
                 }
             }
-            if !errors.is_empty() {
-                let kind = errors
-                    .iter()
-                    .map(Error::kind)
-                    .find(|kind| *kind != ErrorKind::Interrupted)
-                    .unwrap_or(ErrorKind::Interrupted);
-                return Err(Error::new(
-                    kind,
-                    errors
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ));
-            }
+            combined(errors)?;
         } else {
             for file in self.files.drain(..) {
                 let id = file.publish(self.state)?;

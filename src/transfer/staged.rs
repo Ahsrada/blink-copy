@@ -52,6 +52,7 @@ fn verified(
     target: &Path,
     staged: Option<&File>,
     stored: bool,
+    pooled: bool,
     state: &Progress,
 ) -> io::Result<verify::VerifiedStreams> {
     let size = staged
@@ -60,7 +61,7 @@ fn verified(
     state
         .verifying
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let clock = (size > copy::SMALL_LIMIT).then(|| state.begin_check(source, size));
+    let clock = (!pooled && size > copy::SMALL_LIMIT).then(|| state.begin_check(source, size));
     let mut checked = 0;
     let check = |bytes| {
         state.check()?;
@@ -105,6 +106,7 @@ pub(super) fn publish_copy(
     approved: Option<(&FileId, &verify::ReplacementStreams)>,
     state: &Progress,
     verify: bool,
+    pooled: bool,
     bytes: u64,
 ) -> io::Result<FileId> {
     let nonce = RandomState::new().hash_one(source);
@@ -113,7 +115,7 @@ pub(super) fn publish_copy(
     let (file, pending) = if approved.is_some() {
         win32::copy_replacement(source, &path, state, bytes)?
     } else {
-        win32::copy_pending(source, &path, state, false, bytes)?
+        win32::copy_pending(source, &path, state, false, bytes, None)?
     };
     let result = (|| {
         if let Some(approval) = approved {
@@ -123,7 +125,7 @@ pub(super) fn publish_copy(
                     .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
             }
             file.sync_all()?;
-            let streams = verified(source, &path, Some(&file), false, state)?;
+            let streams = verified(source, &path, Some(&file), false, pooled, state)?;
             return fsops::replace_staged(&file, &path, target, approval, || {
                 let confirmation = file.sync_all().and_then(|()| state.check());
                 streams.recheck(source, target).map_err(|error| {
@@ -133,7 +135,7 @@ pub(super) fn publish_copy(
             });
         }
         let _verified = if verify {
-            Some(verified(source, &path, None, false, state)?)
+            Some(verified(source, &path, None, false, pooled, state)?)
         } else {
             state.check()?;
             None
@@ -155,7 +157,7 @@ pub(super) fn publish_copy(
 
 pub(super) struct Removal {
     pub(super) source: PathBuf,
-    source_id: FileId,
+    pub(super) source_id: FileId,
     pub(super) target: PathBuf,
     target_id: FileId,
     pub(super) dir: bool,
@@ -178,8 +180,8 @@ impl Removal {
         }
     }
 
-    pub(super) fn finish(&self, state: &Progress) -> io::Result<()> {
-        self.remove(state).map_err(|e| {
+    pub(super) fn finish(&self, pooled: bool, state: &Progress) -> io::Result<()> {
+        self.remove(pooled, state).map_err(|e| {
             issue(
                 e.kind(),
                 &self.source,
@@ -191,7 +193,7 @@ impl Removal {
         })
     }
 
-    fn remove(&self, state: &Progress) -> io::Result<()> {
+    fn remove(&self, pooled: bool, state: &Progress) -> io::Result<()> {
         state.check()?;
         let _parents =
             super::pin_parents([self.source.parent().unwrap(), self.target.parent().unwrap()])?;
@@ -213,7 +215,7 @@ impl Removal {
             verify::ensure_plain_directory(&self.source)?;
             win32::discard(&source)
         } else {
-            let _streams = verified(&self.source, &self.target, None, true, state)?;
+            let _streams = verified(&self.source, &self.target, None, true, pooled, state)?;
             win32::discard(&source)
         }
     }

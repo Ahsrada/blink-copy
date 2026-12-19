@@ -1,4 +1,4 @@
-//! Bounded, job-scoped handoff of pinned files to CopyFile2 workers.
+//! Bounded, job-scoped handoff of files to CopyFile2 workers.
 use super::*;
 #[cfg(test)]
 #[path = "pipeline_tests.rs"]
@@ -7,15 +7,14 @@ use std::sync::{Arc, Mutex, mpsc};
 
 pub(super) const QUEUE_DEPTH: usize = 32;
 const SERIAL_DEPTH: usize = 4;
-struct Prepared {
-    item: Item,
-    len: u64,
-    _source: File,
+pub(super) struct Prepared {
+    pub(super) item: Item,
+    pub(super) len: u64,
+    pub(super) source: File,
 }
 
-// Pin the source through publication, including time waiting in the queue.
-fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
-    let (source, metadata) = pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
+pub(super) fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
+    let (source, metadata) = peek(&item.source).inspect_err(|e| {
         progress.remember_failure(&item.source, &item.target, None, None, e);
     })?;
     let len = metadata.len();
@@ -25,11 +24,7 @@ fn prepare(item: Item, progress: &Progress) -> io::Result<Prepared> {
             Error::new(ErrorKind::InvalidData, "대기 중 원본이 변경되었습니다."),
         ));
     }
-    Ok(Prepared {
-        item,
-        len,
-        _source: source,
-    })
+    Ok(Prepared { item, len, source })
 }
 
 // Each in-flight job holds a sender. Closing the producer's copy and waiting
@@ -51,7 +46,7 @@ fn work(
         if !stop.load(Relaxed) {
             let result = progress
                 .check()
-                .and_then(|_| copy_file(&job.item, job.len, progress, local_ntfs));
+                .and_then(|_| copy_file(&job.item, job.len, &job.source, progress, local_ntfs));
             if let Err(error) = result {
                 stop.store(true, Relaxed);
                 let _ = errors.send(error);
@@ -59,7 +54,6 @@ fn work(
                 let _ = tx.send(job.item);
             }
         }
-        drop(job._source);
         drop(errors);
     }
 }
@@ -204,7 +198,13 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             self.progress.check()?;
             let job = prepare(item, self.progress)?;
             self.progress.check()?;
-            copy_file(&job.item, job.len, self.progress, self.local_ntfs)?;
+            copy_file(
+                &job.item,
+                job.len,
+                &job.source,
+                self.progress,
+                self.local_ntfs,
+            )?;
         }
         Ok(())
     }
@@ -247,20 +247,16 @@ impl Destination {
                 while submitted < count && !pipe.stopped.load(Relaxed) {
                     announce();
                     progress.check()?;
-                    let Some((source, guard, len)) = prepare_next(submitted)? else {
+                    let Some((path, source, len)) = prepare_next(submitted)? else {
                         break;
                     };
-                    let target = self.path.join(source.file_name().unwrap());
+                    let target = self.path.join(path.file_name().unwrap());
                     let item = Item {
-                        source,
+                        source: path,
                         target,
                         len: Some(len),
                     };
-                    pipe.enqueue(Prepared {
-                        item,
-                        len,
-                        _source: guard,
-                    })?;
+                    pipe.enqueue(Prepared { item, len, source })?;
                     submitted += 1;
                 }
                 Ok(())

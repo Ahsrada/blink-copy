@@ -479,12 +479,11 @@ fn route(s: &Snapshot) -> String {
 
 pub(super) const GRAPH_HEIGHT: i32 = 80;
 pub(super) const BAR_HEIGHT: i32 = 4;
-const CHECK_LABEL_MIN: u64 = 64 << 20;
 
 fn large_check(s: &Snapshot) -> Option<u32> {
     s.checking
         .as_ref()
-        .filter(|(_, _, total)| *total >= CHECK_LABEL_MIN)
+        .filter(|(_, _, total)| *total >= crate::transfer::LARGE)
         .map(|(_, checked, total)| fraction(*checked, *total))
 }
 

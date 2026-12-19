@@ -727,7 +727,7 @@ fn delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams() {
         }
         let state = Progress::default();
         let source_id = win32::file_id(&src).unwrap();
-        let target_id = staged::publish_copy(&src, &target, None, &state, true, 5).unwrap();
+        let target_id = staged::publish_copy(&src, &target, None, &state, true, false, 5).unwrap();
         let removal = staged::Removal::new(&src, source_id, &target, target_id, false);
         match cause {
             "cancel" => state.cancel(),
@@ -740,7 +740,7 @@ fn delayed_deletion_rejects_cancel_replacement_or_modified_bytes_and_streams() {
             }
             _ => {}
         }
-        let result = removal.finish(&state);
+        let result = removal.finish(false, &state);
         if matches!(cause, "ok" | "readonly") {
             result.unwrap();
             assert!(!src.exists());
@@ -772,7 +772,7 @@ fn unexpected_child_or_directory_stream_prevents_source_removal() {
             true,
         );
         fs::write(dir.0.join(extra), b"private").unwrap();
-        item.finish(&Progress::default()).unwrap_err();
+        item.finish(false, &Progress::default()).unwrap_err();
         assert_eq!(fs::read(dir.0.join(extra)).unwrap(), b"private");
     }
 }
@@ -941,5 +941,42 @@ fn a_racing_target_stops_verified_workers_without_removing_sources() -> io::Resu
     for path in &req.sources {
         assert_eq!(fs::read(path)?, b"source");
     }
+    Ok(())
+}
+
+#[test]
+fn parallel_removal_keeps_a_changed_source_and_leaves_linked_sources_serial() -> io::Result<()> {
+    let dir = Temp::new();
+    let mut files = Vec::new();
+    for i in 0..copy::BATCH_MIN {
+        let source = dir.0.join(format!("{i}.bin"));
+        let target = dir.0.join("dest").join(format!("{i}.bin"));
+        fs::write(&source, b"source")?;
+        fs::write(&target, if i == 3 { b"broken" } else { b"source" })?;
+        files.push(staged::Removal::new(
+            &source,
+            win32::file_id(&source)?,
+            &target,
+            win32::file_id(&target)?,
+            false,
+        ));
+    }
+    assert!(parallel::independent(&files));
+    let mut removed = 0;
+    let error = parallel::remove(&files, &Progress::default(), |_| removed += 1).unwrap_err();
+    assert!(error.to_string().contains("3.bin"), "{error}");
+    assert!(files[3].source.exists());
+    let left = files.iter().filter(|file| file.source.exists()).count();
+    assert_eq!(left + removed, files.len());
+
+    let first = &files[3];
+    files.push(staged::Removal::new(
+        &first.source,
+        win32::file_id(&first.source)?,
+        &first.target,
+        win32::file_id(&first.target)?,
+        false,
+    ));
+    assert!(!parallel::independent(&files));
     Ok(())
 }

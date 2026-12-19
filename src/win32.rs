@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     ffi::{OsString, c_void},
     fs::{File, OpenOptions},
     io,
@@ -104,12 +105,25 @@ pub(crate) struct Context<'a> {
     created: OnceLock<io::Result<Created>>,
     transferred: AtomicU64,
     tracked: Option<crate::copy::progress::TrackedFile<'a>>,
+    lock: Cell<Option<File>>,
 }
 
 impl Context<'_> {
     pub(crate) fn commit(mut self) {
         self.state
             .commit(self.planned, std::mem::take(self.transferred.get_mut()));
+    }
+
+    fn release_lock(&self, source: RawHandle) -> io::Result<()> {
+        if let Some(lock) = self.lock.take()
+            && handle_id(&lock)? != id_for_handle(source)?
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "복사를 시작하는 중 원본이 변경되었습니다.",
+            ));
+        }
+        Ok(())
     }
 
     fn record(&self, total: u64, size: u64) {
@@ -221,7 +235,9 @@ unsafe extern "system" fn progress(
         let result = context.created.get_or_init(|| {
             Ok(Created {
                 id: id_for_handle(handle)?,
-                times: SourceTimes::read(source),
+                times: context
+                    .release_lock(source)
+                    .and_then(|()| SourceTimes::read(source)),
                 retained: if context.retain {
                     duplicate_staged(handle)
                 } else {
@@ -258,8 +274,9 @@ pub(crate) fn copy_pending<'a>(
     state: &'a Progress,
     retain: bool,
     planned: u64,
+    lock: Option<File>,
 ) -> io::Result<(File, Context<'a>)> {
-    let (created, context) = stage_with_options(source, target, state, retain, planned, 0)?;
+    let (created, context) = stage_with_options(source, target, state, retain, planned, lock, 0)?;
     Ok((take_staged(target, created)?, context))
 }
 
@@ -269,7 +286,8 @@ pub(crate) fn copy_replacement<'a>(
     state: &'a Progress,
     planned: u64,
 ) -> io::Result<(File, Context<'a>)> {
-    let (mut created, context) = stage_with_options(source, target, state, false, planned, 0)?;
+    let (mut created, context) =
+        stage_with_options(source, target, state, false, planned, None, 0)?;
     let open = || {
         let readonly = clear_readonly(&reopen_staged(target, &created.id, FILE_READ_ATTRIBUTES)?)?;
         let file = reopen_staged(
@@ -288,12 +306,12 @@ pub(crate) fn copy_replacement<'a>(
 
 #[cfg(test)]
 pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<File> {
-    Ok(copy_pending(source, target, state, retain, u64::MAX)?.0)
+    Ok(copy_pending(source, target, state, retain, u64::MAX, None)?.0)
 }
 
 #[cfg(test)]
 fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<Created> {
-    Ok(stage_with_options(source, target, state, retain, u64::MAX, 0)?.0)
+    Ok(stage_with_options(source, target, state, retain, u64::MAX, None, 0)?.0)
 }
 
 fn stage_with_options<'a>(
@@ -302,6 +320,7 @@ fn stage_with_options<'a>(
     state: &'a Progress,
     retain: bool,
     planned: u64,
+    lock: Option<File>,
     options: u32,
 ) -> io::Result<(Created, Context<'a>)> {
     let mut context = Context {
@@ -311,6 +330,7 @@ fn stage_with_options<'a>(
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
         tracked: state.track(source),
+        lock: Cell::new(lock),
     };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,

@@ -7,7 +7,7 @@ fn entries(folder: &Path, dest: &Path, n: usize) -> Vec<Item> {
 }
 
 #[test]
-fn full_queue_pins_sources_then_cancellation_releases_every_handle() {
+fn full_queue_leaves_sources_unlocked_and_cancellation_releases_every_handle() {
     with_paths(|source, dest| {
         let folder = small_files(source, QUEUE_DEPTH + 1);
         let first = folder.join("0000.bin");
@@ -27,8 +27,7 @@ fn full_queue_pins_sources_then_cancellation_releases_every_handle() {
                 assert!(result.is_ok());
             }
         }
-        assert!(File::options().write(true).open(&first).is_err());
-        assert!(fs::rename(&first, folder.join("other")).is_err());
+        assert!(File::options().write(true).open(&first).is_ok());
         drop((send, errors));
         progress.cancelled.store(true, Relaxed);
         work(

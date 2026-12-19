@@ -197,6 +197,7 @@ fn readonly_incoming_replaces_a_writable_target_without_losing_attributes() -> i
         Some((&file_id(&dst)?, &verify::pin_replacement(&dst)?)),
         &crate::copy::Progress::default(),
         false,
+        false,
         3,
     );
     let protected = dst.metadata()?.permissions().readonly();

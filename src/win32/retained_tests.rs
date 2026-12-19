@@ -40,6 +40,7 @@ fn cumulative_stream_counts_never_regress_or_double_count() {
         created: OnceLock::new(),
         transferred: AtomicU64::new(0),
         tracked: state.track(Path::new("input.bin")),
+        lock: Cell::new(None),
     };
     for sent in [8, 8, 2, 12, 9] {
         context.record(sent, 16);

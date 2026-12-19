@@ -13,11 +13,15 @@ use std::{
     thread,
 };
 
+use windows_sys::Win32::Foundation::GENERIC_READ;
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
+    DELETE, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
 };
+
+const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 use crate::{storage, win32};
 
@@ -158,8 +162,16 @@ impl Item {
 // Reopen without following links and keep the entry from being renamed while
 // CopyFile2 or directory enumeration is using its path.
 pub(crate) fn pin(path: &Path, sharing: u32) -> io::Result<(File, Metadata)> {
+    open_supported(path, GENERIC_READ, sharing)
+}
+
+pub(crate) fn peek(path: &Path) -> io::Result<(File, Metadata)> {
+    open_supported(path, FILE_READ_ATTRIBUTES, SHARE_ALL)
+}
+
+fn open_supported(path: &Path, access: u32, sharing: u32) -> io::Result<(File, Metadata)> {
     let file = OpenOptions::new()
-        .read(true)
+        .access_mode(access)
         .share_mode(sharing)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
@@ -167,6 +179,24 @@ pub(crate) fn pin(path: &Path, sharing: u32) -> io::Result<(File, Metadata)> {
     let metadata = file.metadata()?;
     supported(path, &metadata)?;
     Ok((file, metadata))
+}
+
+fn lock(path: &Path, expected: &File) -> io::Result<File> {
+    let open = |access| open_supported(path, access, FILE_SHARE_READ | FILE_SHARE_DELETE);
+    let (file, _) = open(DELETE | FILE_READ_ATTRIBUTES).or_else(|_| open(GENERIC_READ))?;
+    unchanged(path, expected)?;
+    Ok(file)
+}
+
+fn unchanged(path: &Path, expected: &File) -> io::Result<()> {
+    match win32::file_id(path) {
+        Ok(id) if id == win32::handle_id(expected)? => Ok(()),
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Err(at(
+            path,
+            Error::new(ErrorKind::InvalidData, "복사 중 원본이 변경되었습니다."),
+        )),
+    }
 }
 
 pub(crate) fn pin_destination(path: &Path) -> io::Result<File> {
@@ -274,7 +304,13 @@ fn plan(sources: &[PathBuf], dest: &Path, state: &Progress) -> io::Result<Vec<It
     Ok(items)
 }
 
-fn copy_file(item: &Item, bytes: u64, state: &Progress, local_ntfs: bool) -> io::Result<()> {
+fn copy_file(
+    item: &Item,
+    bytes: u64,
+    source: &File,
+    state: &Progress,
+    local_ntfs: bool,
+) -> io::Result<()> {
     let parent = item
         .target
         .parent()
@@ -284,13 +320,15 @@ fn copy_file(item: &Item, bytes: u64, state: &Progress, local_ntfs: bool) -> io:
 
     // Never remove a path after a failed exclusive create. It may predate this job.
     let fast = local_ntfs && bytes <= SMALL_LIMIT;
-    let (staged, pending) =
-        win32::copy_pending(&item.source, &temp, state, fast, bytes).map_err(|e| {
+    let (staged, pending) = lock(&item.source, source)
+        .and_then(|lock| win32::copy_pending(&item.source, &temp, state, fast, bytes, Some(lock)))
+        .map_err(|e| {
             state.remember_failure(&item.source, &item.target, None, None, &e);
             at(&item.source, e)
         })?;
     let outcome = state
         .check()
+        .and_then(|()| unchanged(&item.source, source))
         .map_err(win32::RenameError::Failed)
         .and_then(|_| {
             if fast {
@@ -411,15 +449,15 @@ impl Destination {
     // exact source. Do not recursively start a second copy job for each root.
     pub(crate) fn copy_pinned(
         &self,
-        source: &Path,
+        path: &Path,
         target: &Path,
         pinned: (File, Metadata),
         state: &Progress,
     ) -> io::Result<()> {
-        let (_guard, info) = pinned;
+        let (source, info) = pinned;
         state.check()?;
-        let item = Item::new(source.to_owned(), target.to_owned(), &info);
-        copy_file(&item, info.len(), state, self.local_ntfs())
+        let item = Item::new(path.to_owned(), target.to_owned(), &info);
+        copy_file(&item, info.len(), &source, state, self.local_ntfs())
     }
 
     pub(crate) fn copy_contents(&self, directory: Directory, state: &Progress) -> io::Result<()> {
@@ -501,28 +539,32 @@ impl Destination {
                 }
                 pipeline.flush()?;
                 state.check()?;
+                if item.len.is_some() {
+                    let job = pipeline::prepare(item, state)?;
+                    copy_file(&job.item, job.len, &job.source, state, local_ntfs)?;
+                    continue;
+                }
                 let (source_guard, metadata) =
                     pin(&item.source, FILE_SHARE_READ).inspect_err(|e| {
                         state.remember_failure(&item.source, &item.target, None, None, e);
                     })?;
-                if metadata.is_dir() {
-                    if win32::handle_id(&source_guard)? == self.id {
-                        return Err(at(
-                            &item.source,
-                            Error::new(
-                                ErrorKind::InvalidInput,
-                                "대상 폴더로 되돌아가는 경로입니다.",
-                            ),
-                        ));
-                    }
-                    let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
-                    local_target(&item.target)?;
-                    fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
-                    let target_guard = pin_destination(&item.target)?;
-                    stack.push((entries, item.target, source_guard, target_guard));
-                } else {
-                    copy_file(&item, metadata.len(), state, local_ntfs)?;
+                if !metadata.is_dir() {
+                    return Err(at(&item.source, Error::from(ErrorKind::NotADirectory)));
                 }
+                if win32::handle_id(&source_guard)? == self.id {
+                    return Err(at(
+                        &item.source,
+                        Error::new(
+                            ErrorKind::InvalidInput,
+                            "대상 폴더로 되돌아가는 경로입니다.",
+                        ),
+                    ));
+                }
+                let entries = fs::read_dir(&item.source).map_err(|e| at(&item.source, e))?;
+                local_target(&item.target)?;
+                fs::create_dir(&item.target).map_err(|e| at(&item.target, e))?;
+                let target_guard = pin_destination(&item.target)?;
+                stack.push((entries, item.target, source_guard, target_guard));
             })();
             pipeline.finish(result)
         })

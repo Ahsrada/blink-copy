@@ -204,7 +204,7 @@ fn finishing_a_file_keeps_other_workers_in_flight_bytes() {
             dest.join("out"),
             &source.metadata().unwrap(),
         );
-        copy_file(&item, 8, &state, true).unwrap();
+        copy_file(&item, 8, &peek(source).unwrap().0, &state, true).unwrap();
         assert_eq!(state.current_bytes.load(Relaxed), 123);
         assert_eq!(state.bytes.load(Relaxed), 8);
         assert_eq!(state.files.load(Relaxed), 1);
@@ -255,6 +255,33 @@ fn cancelling_in_copyfile2_leaves_no_partial_file() {
 }
 
 #[test]
+fn refuses_a_source_that_is_open_for_writing_or_was_replaced() {
+    with_paths(|source, dest| {
+        let progress = Progress::default();
+        let writer = OpenOptions::new().write(true).open(source).unwrap();
+        copy(&[source.to_owned()], dest, &progress).unwrap_err();
+        drop(writer);
+        let item = Item::new(
+            source.to_owned(),
+            dest.join("out"),
+            &source.metadata().unwrap(),
+        );
+        let (selected, _) = peek(source).unwrap();
+        fs::rename(source, source.with_extension("old")).unwrap();
+        fs::write(source, b"replaced").unwrap();
+        let error = copy_file(&item, 8, &selected, &progress, true).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        let other = peek(&source.with_extension("old")).unwrap().0;
+        let temp = dest.join("swap.part");
+        let error = win32::copy_pending(source, &temp, &progress, false, 8, Some(other))
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
+    });
+}
+
+#[test]
 fn never_replaces_an_existing_temporary_name() {
     with_paths(|source, dest| {
         let temp = dest.join("occupied.part");
@@ -280,7 +307,7 @@ fn a_late_conflict_preserves_both_files_and_cleans_up_staging() {
                 .pop()
                 .unwrap();
             fs::write(&item.target, b"winner").unwrap();
-            let error = copy_file(&item, 8, &progress, true).unwrap_err();
+            let error = copy_file(&item, 8, &peek(source).unwrap().0, &progress, true).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{error}");
             assert_eq!(fs::read_dir(dest).unwrap().count(), 1, "{error}");
             assert_eq!(

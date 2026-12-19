@@ -58,7 +58,8 @@ mod win32 {
         progress: &Progress,
         retain: bool,
     ) -> io::Result<(File, bool, std::time::Instant)> {
-        let (created, _pending) = stage_with_options(src, dest, progress, retain, u64::MAX, 0)?;
+        let (created, _pending) =
+            stage_with_options(src, dest, progress, retain, u64::MAX, None, 0)?;
         let copied = std::time::Instant::now();
         let retained = created.retained.is_some();
         Ok((take_staged(dest, created)?, retained, copied))
