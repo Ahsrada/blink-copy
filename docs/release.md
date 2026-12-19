@@ -4,6 +4,18 @@
 
 현재 [패키지 스크립트](../scripts/package.ps1)는 `blink-copy.exe`와 탐색기 복사·이동 연동용 `blink_copy_shell.dll`을 함께 빌드한다. ZIP에 두 파일을 나란히 넣고 `SHA256SUMS.txt`에 ZIP·EXE·DLL의 해시를 기록한다. 패키지를 만들 때 탐색기에 등록하지 않는다. 아래 과거 빌드의 크기와 해시는 해당 시점의 구성에만 적용된다.
 
+## 0.2.1 업데이트와 진행 창 개선
+
+[배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.1) · [교체와 복구](update.md#중단과-복구) · [Windows 11 시험](benchmarks/windows-11-020.md#021-배포본)
+
+탐색기가 DLL을 사용 중이어도 로그아웃 없이 업데이트한다. 0.2.0 이하에서 시작하는 업데이트에는 적용되지 않는다. 남은 시간에 검증 시간을 포함하고, 큰 파일을 검증하는 시간은 속도 그래프에서 제외한다. 64 MiB 이상인 파일의 검증과 OneDrive 다운로드는 진행 막대 아래의 보조 막대로 표시한다. 그래프와 진행 막대는 60Hz 안팎으로 부드럽게 움직이며 Windows의 애니메이션 효과 설정을 따른다.
+
+자동 시험 181건, 포맷과 Clippy 검사를 통과했다. 배포 EXE로 exFAT·NTFS·FAT32 볼륨 시험 53건과 탐색기·키보드 시험 12건을 통과했다. ZIP의 파일 5개를 패키징 전 원본과 대조했다. Windows 10, Sandbox, 실제 OneDrive 계정은 이번 배포에서 시험하지 않았다. 코드 서명은 포함하지 않았다.
+
+- EXE SHA-256 `EE3D85747158592AF3C40E7806ED6D8C9203BA78A8D0E5C37C0CABF31F0773C4`
+- DLL SHA-256 `72710B878225CD34DE225D335D17EE5D30FFCED03A53F470410E2F6C38B3778A`
+- ZIP SHA-256 `13B3B42BF19149C3E19ABE5017D3555494E38D27D89248F518E8F39A65D1A681`
+
 ## 0.2.0 MIT 라이선스와 배포 구성
 
 [배포 파일과 체크섬](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.0) · [MIT 라이선스](../LICENSE) · [제3자 고지](third-party.md) · [샌드박스 시험](benchmarks/update-sandbox-020.txt)
