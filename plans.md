@@ -2,11 +2,11 @@
 
 **현재 배포 버전은 [0.2.2](https://github.com/Ahsrada/blink-copy/releases/tag/0.2.2)이다.** 개발 현황과 우선순위는 이 파일에서 관리한다.
 
-[개발 원칙](AGENTS.md) · [사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
+[사용 방법](README.md) · [문서 안내](docs/README.md) · [빌드와 진단](docs/development.md) · [탐색기 자동 시험](docs/explorer-sandbox.md) · [버전별 검증 기록](docs/release.md)
 
 ## Windows 11 에이전트 시작 지시
 
-> GitHub 원본 저장소의 `main`에서 시작한다. 루트의 [AGENTS.md](AGENTS.md)를 읽고 [연동 코드](src/drop_handler.rs)와 [실행 경로](src/drop_handler/launch.rs)를 먼저 확인한다. Windows 11에서 아직 확인하지 못한 동작만 좁혀서 검증한다. 시험 도구의 실패와 제품 오류를 구분한다. CLI와 스크립트로 가능한 검증은 직접 수행한다. 실제 사용자 조작이 필요한 항목만 시험 환경, 조작 순서와 기대 결과를 정리해 요청한다. 결과와 남은 문제를 이 문서에 반영한다.
+> GitHub 원본 저장소의 `main`에서 시작한다. [연동 코드](src/drop_handler.rs)와 [실행 경로](src/drop_handler/launch.rs)를 먼저 확인한다. Windows 11에서 아직 확인하지 못한 동작만 좁혀서 검증한다. 시험 도구의 실패와 제품 오류를 구분한다. CLI와 스크립트로 가능한 검증은 직접 수행한다. 실제 사용자 조작이 필요한 항목만 시험 환경, 조작 순서와 기대 결과를 정리해 요청한다. 결과와 남은 문제를 이 문서에 반영한다.
 
 ### 1. 새 PC에서 원본 저장소 받기
 
@@ -114,7 +114,7 @@ Sandbox가 없으면 `.\scripts\test-explorer.ps1 -Suite Routes -PrepareOnly`로
 
 - 순수 Rust와 Win32 API, 프로젝트 전용 `rust.cmd`를 사용한다. 별도 UI 프레임워크, 상주 에이전트, 키보드 훅을 추가하지 않는다. 셸에서 명령이나 대상이 불분명하면 Windows에 맡긴다.
 - 일반 로컬 복사의 내용 검증은 선택 사항이다. OneDrive 원본과 볼륨 간 이동은 검증을 생략하지 않는다. 교체 승인과 삭제 직전에 파일 식별자를 재확인한다. 취소해도 이미 완료한 항목은 유지하며 소유권이 불분명한 임시 파일과 백업은 보존한다.
-- [개발 원칙](AGENTS.md)에 따라 단순하거나 결과가 명확한 변경에는 테스트를 생략한다. [전체 시험 명령](docs/development.md#빌드와-자동-시험)은 참고용이다. 대량 선택에 문제가 있을 때만 `-Suite Large`로 파일 1만 개의 대조 결과와 실제 Blink 실행 횟수를 확인한다.
+- 단순하거나 결과가 명확한 변경에는 테스트를 생략한다. [전체 시험 명령](docs/development.md#빌드와-자동-시험)은 참고용이다. 대량 선택에 문제가 있을 때만 `-Suite Large`로 파일 1만 개의 대조 결과와 실제 Blink 실행 횟수를 확인한다.
 - 새 버전 번호와 배포 시점은 미정이다. 배포본을 만들 때는 [패키지](scripts/package.ps1)의 EXE·DLL 해시를 해당 게스트 실행 기록과 대조한다. 푸시·태그·릴리스는 사용자가 요청한 범위에서 진행한다.
 
 ## 검증 결과 남기기

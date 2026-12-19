@@ -16,7 +16,7 @@
 
 | 작업 | 시작 문서 |
 | --- | --- |
-| 새 PC 준비, 구현 현황과 다음 작업 | [개발 원칙](../AGENTS.md) · [Windows 11 인계](../plans.md) |
+| 새 PC 준비, 구현 현황과 다음 작업 | [Windows 11 인계](../plans.md) |
 | Rust 도구 설치, 빌드, 자동 시험과 패키지 생성 | [개발 환경](development.md) · [소스 위치](development.md#수정할-코드-찾기) |
 | 탐색기 붙여넣기, 드래그와 Cloud Files 시험 | [Windows Sandbox 실행과 판정](explorer-sandbox.md) |
 | 설정에서 수동 업데이트하기 | [사용 방법](guide.md#설정에서-업데이트하기) · [파일 검증과 복구](update.md) |
