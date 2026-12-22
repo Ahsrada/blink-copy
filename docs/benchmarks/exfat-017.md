@@ -36,7 +36,7 @@
 | 프로그램 | 실행 및 완료 기준 |
 | --- | --- |
 | [Blink Copy 0.1.7](https://github.com/Ahsrada/blink-copy/tree/0.1.7) | 당시 배포본의 `blink-copy.exe copy <원본 폴더> <빈 대상 폴더>`를 실행했다. 별도 `--verify` 옵션 없이 정상 종료를 확인했다. |
-| Windows 탐색기 | [셸 복사 도구](https://github.com/Ahsrada/blink-copy/blob/693676d/examples/shell_copy.rs)로 `IFileOperation::CopyItem`을 호출했다. 진행 창과 복사 후크를 끄고 `PerformOperations` 성공과 중단 여부를 확인한 뒤 종료했다. |
+| Windows 탐색기 | [셸 복사 도구](https://github.com/Ahsrada/blink-copy/blob/a6bc0eb/examples/shell_copy.rs)로 `IFileOperation::CopyItem`을 호출했다. 진행 창과 복사 후크를 끄고 `PerformOperations` 성공과 중단 여부를 확인한 뒤 종료했다. |
 
 `elapsed_ms`는 각 프로세스를 시작하기 직전부터 종료까지 잰 시간이다. 탐색기에서 Ctrl+V를 눌러 창이 열리는 과정과 실행 취소 기록은 포함하지 않았다. 파일 생성, 시험 전후의 해시 검증, 추가 쓰기 대기와 정리 시간도 제외했다. [CSV](exfat-017.csv)의 `sha256`은 실행 파일의 해시다.
 
