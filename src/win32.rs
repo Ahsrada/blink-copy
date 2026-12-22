@@ -378,14 +378,9 @@ fn stage_file<'a>(
 fn take_staged(target: &Path, created: Created) -> io::Result<File> {
     let file = match created.retained {
         Some(file) => file,
-        None => reopen_staged(target, &created.id, STAGE_ACCESS).map_err(|e| {
-            if e.kind() == io::ErrorKind::PermissionDenied {
-                // An ACL can allow deletion but deny FILE_WRITE_ATTRIBUTES.
-                clean_failed_stage(target, &created.id, e)
-            } else {
-                io::Error::new(e.kind(), format!("{}  {e}", target.display()))
-            }
-        })?,
+        None => reopen_staged(target, &created.id, STAGE_ACCESS)
+            // An ACL can allow deletion but deny FILE_WRITE_ATTRIBUTES.
+            .map_err(|e| clean_failed_stage(target, &created.id, e))?,
     };
     if let Err(error) = created.times.and_then(|times| times.apply(&file)) {
         if let Err(cleanup) = discard(&file) {

@@ -753,6 +753,7 @@ impl<F: Resolver> Job<'_, F> {
             && pool.eligible(self, &src, &source)
             && !pool.overlaps(&src, &natural)
             && matches!(fs::symlink_metadata(&natural), Err(e) if e.kind() == ErrorKind::NotFound)
+            && pool.pin(self, &src, &natural)?
         {
             pool.push(self, src, natural, source, selection.is_some())?;
             return Ok(None);

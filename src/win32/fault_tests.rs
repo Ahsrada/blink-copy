@@ -197,3 +197,17 @@ fn failed_cleanup_reports_the_path_and_preserves_a_substituted_file() -> io::Res
     File::options().write(true).share_mode(0).open(&temp)?;
     Ok(())
 }
+
+#[test]
+fn a_stage_held_by_another_program_is_a_cleanup_failure() -> io::Result<()> {
+    let dir = Fixture::new()?;
+    let source = dir.0.join("input.bin");
+    let temp = dir.0.join("dest/copy.part");
+    let created = stage(&source, &temp, &Progress::default(), false)?;
+    let held = File::options().read(true).share_mode(0).open(&temp)?;
+    let error = take_staged(&temp, created).unwrap_err();
+    drop(held);
+    assert_eq!(error.kind(), io::ErrorKind::Other, "{error}");
+    assert!(error.to_string().contains("copy.part"), "{error}");
+    Ok(())
+}

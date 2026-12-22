@@ -922,6 +922,7 @@ fn a_racing_target_stops_verified_workers_without_removing_sources() -> io::Resu
         let mut pool = parallel::Pool::new(scope, &state);
         for root in roots {
             let target = destination.path.join(root.path.file_name().unwrap());
+            assert!(pool.pin(&job, &root.path, &target)?);
             pool.push(&mut job, root.path, target, root.source, true)?;
         }
         fs::write(&winner, b"other")?;
@@ -1072,5 +1073,45 @@ fn a_locked_source_is_kept_while_the_other_moved_sources_are_removed() -> io::Re
             .to_string()
             .contains("3.bin")
     );
+    Ok(())
+}
+
+#[test]
+fn a_parent_that_cannot_be_pinned_does_not_stop_an_unverified_copy() -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+
+    for merge in [true, false] {
+        let dir = Temp::new();
+        let gate = dir.0.join("gate");
+        let tree = gate.join("tree");
+        fs::create_dir_all(&tree)?;
+        let files: Vec<_> = (0..20).map(|i| tree.join(format!("{i:02}"))).collect();
+        for file in &files {
+            fs::write(file, b"content")?;
+        }
+        let dest = dir.0.join("dest");
+        let output = if merge {
+            dest.join("tree")
+        } else {
+            dest.clone()
+        };
+        if merge {
+            fs::create_dir(&output)?;
+        }
+        let _held = File::options()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&gate)?;
+        assert!(copy::pin_destination(&gate).is_err());
+        let req = Request {
+            sources: if merge { vec![tree] } else { files },
+            destination: dest,
+            operation: Operation::Copy,
+            policy: Policy::Overwrite,
+            verify: false,
+        };
+        run(&req, &Progress::default(), |_| panic!())?;
+        assert_eq!(fs::read_dir(output)?.count(), 20);
+    }
     Ok(())
 }

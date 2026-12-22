@@ -176,6 +176,24 @@ impl<'s, 'env> Pool<'s, 'env> {
         })
     }
 
+    pub fn pin(
+        &mut self,
+        job: &Job<'_, impl Resolver>,
+        src: &Path,
+        target: &Path,
+    ) -> io::Result<bool> {
+        if self.files.is_empty() {
+            self.parents = match pin_parents([src.parent().unwrap(), target.parent().unwrap()]) {
+                Ok(parents) => parents,
+                Err(_) if job.req.operation == Operation::Copy && !job.req.verify => {
+                    return Ok(false);
+                }
+                Err(e) => return Err(e),
+            };
+        }
+        Ok(true)
+    }
+
     pub fn push(
         &mut self,
         job: &mut Job<'_, impl Resolver>,
@@ -185,15 +203,15 @@ impl<'s, 'env> Pool<'s, 'env> {
         root: bool,
     ) -> io::Result<()> {
         copy::local_target(&target)?;
-        if self.files.is_empty() {
-            self.parents = pin_parents([source.parent().unwrap(), target.parent().unwrap()])?;
-            if root && win32::file_id(&job.destination.path)? != job.destination.id {
-                return Err(issue(
-                    ErrorKind::InvalidData,
-                    &target,
-                    "대상 폴더가 변경되었습니다.",
-                ));
-            }
+        if self.files.is_empty()
+            && root
+            && win32::file_id(&job.destination.path)? != job.destination.id
+        {
+            return Err(issue(
+                ErrorKind::InvalidData,
+                &target,
+                "대상 폴더가 변경되었습니다.",
+            ));
         }
         let skippable = job.skippable(&source, root);
         let (guard, meta) = match copy::pin(&source, FILE_SHARE_READ) {
