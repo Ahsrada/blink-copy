@@ -14,26 +14,35 @@ struct Pinned {
     id: FileId,
     bytes: u64,
     root: bool,
+    skippable: bool,
+    verify: bool,
     _guard: File,
 }
 
 impl Pinned {
-    fn publish(&self, state: &Progress) -> io::Result<FileId> {
-        staged::publish_copy(
+    fn publish(&self, state: &Progress) -> io::Result<Option<FileId>> {
+        let error = match staged::publish_copy(
             &self.source,
             &self.target,
             None,
             state,
-            true,
+            self.verify,
             true,
             self.bytes,
-        )
-        .map_err(|e| {
-            if !fsops::preserve_on_error(&e) {
-                state.remember_failure(&self.source, &self.target, Some(self.id), None, &e);
-            }
-            issue(e.kind(), &self.source, &e.to_string())
-        })
+        ) {
+            Ok(id) => return Ok(Some(id)),
+            Err(e) => e,
+        };
+        if !fsops::preserve_on_error(&error) {
+            state.remember_failure(&self.source, &self.target, Some(self.id), None, &error);
+        }
+        let error = issue(error.kind(), &self.source, &error.to_string());
+        if !self.skippable {
+            return Err(error);
+        }
+        state
+            .skip_failure(&self.source, &self.target, error)
+            .map(|()| None)
     }
 
     fn committed(self, job: &mut Job<'_, impl Resolver>, id: FileId) {
@@ -67,7 +76,7 @@ pub(super) fn independent(files: &[staged::Removal]) -> bool {
 pub(super) fn remove(
     files: &[staged::Removal],
     state: &Progress,
-    mut removed: impl FnMut(&staged::Removal),
+    mut settled: impl FnMut(&staged::Removal, bool),
 ) -> io::Result<()> {
     let next = Mutex::new(files.iter());
     let stop = AtomicBool::new(false);
@@ -98,34 +107,15 @@ pub(super) fn remove(
         let mut errors = Vec::new();
         for (item, result) in results {
             match result {
-                Ok(()) => removed(item),
+                Ok(removed) => settled(item, removed),
                 Err(error) => errors.push(error),
             }
         }
-        combined(errors)
+        copy::combined(errors)
     })
 }
 
-fn combined(errors: Vec<Error>) -> io::Result<()> {
-    if errors.is_empty() {
-        return Ok(());
-    }
-    let kind = errors
-        .iter()
-        .map(Error::kind)
-        .find(|kind| *kind != ErrorKind::Interrupted)
-        .unwrap_or(ErrorKind::Interrupted);
-    Err(Error::new(
-        kind,
-        errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    ))
-}
-
-type Task = (Pinned, mpsc::Sender<(Pinned, io::Result<FileId>)>);
+type Task = (Pinned, mpsc::Sender<(Pinned, io::Result<Option<FileId>>)>);
 
 pub(super) struct Pool<'s, 'env> {
     scope: &'s thread::Scope<'s, 'env>,
@@ -162,7 +152,7 @@ impl<'s, 'env> Pool<'s, 'env> {
             && item.len < LARGE
             && match job.req.operation {
                 Operation::Move => !win32::same_volume(&item.id, &job.destination.id),
-                Operation::Copy => job.req.verify,
+                Operation::Copy => true,
             }
             && self.state.total_files.load(Relaxed) >= copy::BATCH_MIN as u64
             && !cloud::in_onedrive(src)
@@ -205,10 +195,18 @@ impl<'s, 'env> Pool<'s, 'env> {
                 ));
             }
         }
-        let (guard, meta) = copy::pin(&source, FILE_SHARE_READ).inspect_err(|e| {
-            self.state
-                .remember_failure(&source, &target, Some(selected.id), None, e);
-        })?;
+        let skippable = job.skippable(&source, root);
+        let (guard, meta) = match copy::pin(&source, FILE_SHARE_READ) {
+            Ok(pinned) => pinned,
+            Err(e) => {
+                self.state
+                    .remember_failure(&source, &target, Some(selected.id), None, &e);
+                if !skippable {
+                    return Err(e);
+                }
+                return self.state.skip_failure(&source, &target, e);
+            }
+        };
         if Selected::new(win32::handle_id(&guard)?, &meta) != selected {
             return Err(issue(
                 ErrorKind::InvalidData,
@@ -224,6 +222,8 @@ impl<'s, 'env> Pool<'s, 'env> {
             id: selected.id,
             bytes: selected.len,
             root,
+            skippable,
+            verify: job.req.verify || job.req.operation == Operation::Move,
             _guard: guard,
         });
         if self.files.len() == CAPACITY {
@@ -284,15 +284,17 @@ impl<'s, 'env> Pool<'s, 'env> {
             let mut errors = Vec::new();
             for (file, result) in results {
                 match result {
-                    Ok(id) => file.committed(job, id),
+                    Ok(Some(id)) => file.committed(job, id),
+                    Ok(None) => {}
                     Err(e) => errors.push(e),
                 }
             }
-            combined(errors)?;
+            copy::combined(errors)?;
         } else {
             for file in self.files.drain(..) {
-                let id = file.publish(self.state)?;
-                file.committed(job, id);
+                if let Some(id) = file.publish(self.state)? {
+                    file.committed(job, id);
+                }
             }
         }
         self.parents.clear();

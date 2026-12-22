@@ -45,6 +45,25 @@ fn at(path: &Path, error: Error) -> Error {
     Error::new(error.kind(), format!("{}  {error}", path.display()))
 }
 
+pub(crate) fn combined(mut errors: Vec<Error>) -> io::Result<()> {
+    match errors.len() {
+        0 => Ok(()),
+        1 => Err(errors.pop().unwrap()),
+        _ => Err(Error::new(
+            errors
+                .iter()
+                .map(Error::kind)
+                .find(|&k| k != ErrorKind::Interrupted)
+                .unwrap_or(ErrorKind::Interrupted),
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )),
+    }
+}
+
 // Compare native names without folding unpaired UTF-16 units into U+FFFD.
 pub(crate) struct Name(Vec<u16>);
 

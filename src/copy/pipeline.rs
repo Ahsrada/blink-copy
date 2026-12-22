@@ -66,11 +66,19 @@ fn work(
                     local_ntfs,
                 )
             });
+            let result = match (result, published) {
+                (Ok(()), Some(tx)) => {
+                    let _ = tx.send(job.item);
+                    Ok(())
+                }
+                (Err(error), Some(_)) => {
+                    progress.skip_failure(&job.item.source, &job.item.target, error)
+                }
+                (result, None) => result,
+            };
             if let Err(error) = result {
                 stop.store(true, Relaxed);
                 let _ = errors.send(error);
-            } else if let Some(tx) = published {
-                let _ = tx.send(job.item);
             }
         }
         drop(errors);
@@ -191,22 +199,7 @@ impl<'s, 'env> Pipeline<'s, 'env> {
             errors.extend(receiver);
         }
         errors.extend(cause);
-        match errors.len() {
-            0 => Ok(()),
-            1 => Err(errors.pop().unwrap()),
-            _ => Err(Error::new(
-                errors
-                    .iter()
-                    .map(Error::kind)
-                    .find(|&k| k != ErrorKind::Interrupted)
-                    .unwrap_or(ErrorKind::Interrupted),
-                errors
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )),
-        }
+        combined(errors)
     }
 
     // Directory and large-file boundaries drain the queue without tearing

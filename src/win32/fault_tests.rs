@@ -188,7 +188,7 @@ fn failed_cleanup_reports_the_path_and_preserves_a_substituted_file() -> io::Res
     NEXT.set(Some(Fault::ReplacedStage));
     let error = copy_new(&source, &temp, &Progress::default(), false).unwrap_err();
     let original = io::Error::from_raw_os_error(ERROR_NETNAME_DELETED as i32);
-    assert_eq!(error.kind(), original.kind());
+    assert_eq!(error.kind(), io::ErrorKind::Other);
     assert!(error.to_string().contains(&original.to_string()));
     assert!(error.to_string().contains("copy.part"));
     assert_eq!(fs::read(&temp)?, b"not ours");

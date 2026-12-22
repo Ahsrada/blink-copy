@@ -335,7 +335,16 @@ fn plan(
             None => {}
         }
         let (files, bytes) = if m.is_dir() {
-            count(&path, state)?
+            count(&path, state).map_err(|e| match e.kind() {
+                ErrorKind::Interrupted => e,
+                kind => issue(
+                    kind,
+                    &path,
+                    &format!(
+                        "작업을 시작하지 않았습니다. 다음 항목의 권한과 상태를 확인하거나 빼고 다시 선택하세요.\n{e}"
+                    ),
+                ),
+            })?
         } else {
             (1, m.len())
         };
@@ -453,6 +462,12 @@ struct Job<'a, F> {
 }
 
 impl<F: Resolver> Job<'_, F> {
+    fn skippable(&self, src: &Path, root: bool) -> bool {
+        self.req.operation == Operation::Copy
+            && !cloud::in_onedrive(src)
+            && !(root && self.req.sources.len() == 1)
+    }
+
     fn existing(
         &self,
         path: &Path,
@@ -572,8 +587,13 @@ impl<F: Resolver> Job<'_, F> {
         // published files must remain protected from subsequent overwrites.
         if submitted < roots.len() {
             for root in &roots[..submitted] {
-                self.published
-                    .insert(win32::file_id(&dest.join(root.path.file_name().unwrap()))?);
+                match win32::file_id(&dest.join(root.path.file_name().unwrap())) {
+                    Ok(id) => {
+                        self.published.insert(id);
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
             }
         }
         Ok(submitted)
@@ -828,12 +848,21 @@ impl<F: Resolver> Job<'_, F> {
                             conflicts.defer(item(), source, existing, None)?;
                             return Ok(None);
                         }
-                        let (guard, displayed, displayed_id) = onedrive::pin_for_prompt(
-                            &src,
-                            FILE_SHARE_READ
-                                | FILE_SHARE_DELETE
-                                | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 },
-                        )?;
+                        let sharing = FILE_SHARE_READ
+                            | FILE_SHARE_DELETE
+                            | if meta.is_dir() { FILE_SHARE_WRITE } else { 0 };
+                        let (guard, displayed, displayed_id) =
+                            match onedrive::pin_for_prompt(&src, sharing) {
+                                Ok(pinned) => pinned,
+                                Err(e)
+                                    if meta.is_file()
+                                        && self.skippable(&src, selection.is_some()) =>
+                                {
+                                    self.state.skip_failure(&src, &target, e)?;
+                                    return Ok(None);
+                                }
+                                Err(e) => return Err(e),
+                            };
                         if Selected::new(displayed_id, &displayed) != source {
                             return Err(issue(
                                 ErrorKind::InvalidData,
@@ -931,7 +960,12 @@ impl<F: Resolver> Job<'_, F> {
                             &e,
                         );
                     }
-                    return Err(issue(e.kind(), &src, &e.to_string()));
+                    let error = issue(e.kind(), &src, &e.to_string());
+                    if meta.is_dir() || !self.skippable(&src, selection.is_some()) {
+                        return Err(error);
+                    }
+                    self.state.skip_failure(&src, &target, error)?;
+                    return Ok(None);
                 }
             };
             if selection.is_some() {
@@ -1182,8 +1216,11 @@ pub(crate) fn run_resolved(
         // every selected item is safely published. Children precede directories.
         let files = job.pending.partition_point(|item| !item.dir);
         let (files, directories) = job.pending.split_at(files);
-        let mut removed = |item: &staged::Removal| {
-            if item.target.parent() == Some(dest.as_path()) {
+        let mut kept = HashSet::new();
+        let mut settle = |item: &staged::Removal, removed: bool, kept: &mut HashSet<PathBuf>| {
+            if !removed {
+                kept.extend(item.source.ancestors().skip(1).map(Path::to_owned));
+            } else if item.target.parent() == Some(dest.as_path()) {
                 (job.changed)(Change::Removed {
                     source: &item.source,
                     directory: item.dir,
@@ -1191,16 +1228,18 @@ pub(crate) fn run_resolved(
             }
         };
         if parallel::independent(files) && destination.pool_limit(&files[0].source) == u64::MAX {
-            parallel::remove(files, state, &mut removed)?;
+            parallel::remove(files, state, |item, removed| {
+                settle(item, removed, &mut kept)
+            })?;
         } else {
             for item in files {
-                item.finish(false, state)?;
-                removed(item);
+                settle(item, item.finish(false, state)?, &mut kept);
             }
         }
         for item in directories {
-            item.finish(false, state)?;
-            removed(item);
+            if !kept.contains(&item.source) {
+                settle(item, item.finish(false, state)?, &mut kept);
+            }
         }
         Ok(())
     })();

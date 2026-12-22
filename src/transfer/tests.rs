@@ -963,7 +963,7 @@ fn parallel_removal_keeps_a_changed_source_and_leaves_linked_sources_serial() ->
     }
     assert!(parallel::independent(&files));
     let mut removed = 0;
-    let error = parallel::remove(&files, &Progress::default(), |_| removed += 1).unwrap_err();
+    let error = parallel::remove(&files, &Progress::default(), |_, _| removed += 1).unwrap_err();
     assert!(error.to_string().contains("3.bin"), "{error}");
     assert!(files[3].source.exists());
     let left = files.iter().filter(|file| file.source.exists()).count();
@@ -978,5 +978,99 @@ fn parallel_removal_keeps_a_changed_source_and_leaves_linked_sources_serial() ->
         false,
     ));
     assert!(!parallel::independent(&files));
+    Ok(())
+}
+
+#[test]
+fn a_locked_file_does_not_stop_the_rest_of_a_copy() -> io::Result<()> {
+    const COUNT: usize = 40;
+    for (selected, merge, verify) in [
+        (false, true, false),
+        (false, false, true),
+        (true, false, false),
+        (true, false, true),
+    ] {
+        let dir = Temp::new();
+        let tree = dir.0.join("tree");
+        fs::create_dir(&tree)?;
+        let files: Vec<_> = (0..COUNT).map(|i| tree.join(format!("{i:02}"))).collect();
+        for file in &files {
+            fs::write(file, b"content")?;
+        }
+        let dest = dir.0.join("dest");
+        let output = if selected {
+            dest.clone()
+        } else {
+            dest.join("tree")
+        };
+        if merge {
+            fs::create_dir(&output)?;
+            fs::write(output.join("05"), b"previous")?;
+        }
+        let lock = File::options().read(true).share_mode(0).open(&files[5])?;
+        let req = Request {
+            sources: if selected { files } else { vec![tree] },
+            destination: dest,
+            operation: Operation::Copy,
+            policy: if merge {
+                Policy::Overwrite
+            } else {
+                Policy::Refuse
+            },
+            verify,
+        };
+        let state = Progress::default();
+        let error = run(&req, &state, |_| panic!()).unwrap_err();
+        drop(lock);
+        assert!(error.to_string().contains("05"), "{error}");
+        assert_eq!(state.failed.load(Relaxed), 1, "{error}");
+        assert_eq!(state.files.load(Relaxed), COUNT as u64 - 1, "{error}");
+        assert_eq!(state.retry.lock().unwrap().len(), 1);
+        assert_eq!(state.verified_bytes.load(Relaxed) != 0, verify);
+        assert_eq!(
+            fs::read_dir(&output)?.count(),
+            COUNT - usize::from(!merge),
+            "{error}"
+        );
+        if merge {
+            assert_eq!(fs::read(output.join("05"))?, b"previous");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_locked_source_is_kept_while_the_other_moved_sources_are_removed() -> io::Result<()> {
+    let dir = Temp::new();
+    let mut files = Vec::new();
+    for i in 0..copy::BATCH_MIN {
+        let source = dir.0.join(format!("{i}.bin"));
+        let target = dir.0.join("dest").join(format!("{i}.bin"));
+        fs::write(&source, b"source")?;
+        fs::write(&target, b"source")?;
+        files.push(staged::Removal::new(
+            &source,
+            win32::file_id(&source)?,
+            &target,
+            win32::file_id(&target)?,
+            false,
+        ));
+    }
+    let _lock = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&files[3].source)?;
+    let state = Progress::default();
+    let mut removed = 0;
+    parallel::remove(&files, &state, |_, done| removed += usize::from(done))?;
+    assert_eq!(removed, files.len() - 1);
+    assert!(files[3].source.exists());
+    assert!(
+        state
+            .report(Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("3.bin")
+    );
     Ok(())
 }

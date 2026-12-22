@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::GENERIC_WRITE,
+    Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, GENERIC_WRITE},
     Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ},
 };
 
@@ -180,17 +180,28 @@ impl Removal {
         }
     }
 
-    pub(super) fn finish(&self, pooled: bool, state: &Progress) -> io::Result<()> {
-        self.remove(pooled, state).map_err(|e| {
-            issue(
-                e.kind(),
-                &self.source,
-                &format!(
-                    "복사 완료, 원본 삭제 중단  {e} · 대상 {}",
-                    self.target.display()
-                ),
-            )
-        })
+    pub(super) fn finish(&self, pooled: bool, state: &Progress) -> io::Result<bool> {
+        let Err(e) = self.remove(pooled, state) else {
+            return Ok(true);
+        };
+        let blocked = matches!(
+            e.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        );
+        let error = issue(
+            e.kind(),
+            &self.source,
+            &format!(
+                "복사 완료, 원본 삭제 중단  {e} · 대상 {}",
+                self.target.display()
+            ),
+        );
+        if !blocked {
+            return Err(error);
+        }
+        state
+            .skip_failure(&self.source, &self.target, error)
+            .map(|()| false)
     }
 
     fn remove(&self, pooled: bool, state: &Progress) -> io::Result<()> {

@@ -53,6 +53,35 @@ impl Progress {
             .push(error);
     }
 
+    pub(crate) fn skip_failure(
+        &self,
+        source: &Path,
+        target: &Path,
+        error: io::Error,
+    ) -> io::Result<()> {
+        use io::ErrorKind::*;
+        let reachable = |path: &Path| {
+            path.parent()
+                .is_some_and(|parent| std::fs::symlink_metadata(parent).is_ok())
+        };
+        if matches!(
+            error.kind(),
+            Interrupted
+                | StorageFull
+                | AlreadyExists
+                | InvalidData
+                | InvalidInput
+                | Unsupported
+                | Other
+        ) || !reachable(source)
+            || !reachable(target)
+        {
+            return Err(error);
+        }
+        self.fail(error);
+        Ok(())
+    }
+
     pub(crate) fn report(&self, result: io::Result<()>) -> io::Result<()> {
         let failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
         let links = self.links.lock().unwrap_or_else(PoisonError::into_inner);
@@ -86,7 +115,7 @@ impl Progress {
         };
         if !failures.is_empty() {
             parts.push(list(
-                format!("{}개 항목을 복사하지 못했습니다.", failures.len()),
+                format!("{}개 항목을 처리하지 못했습니다.", failures.len()),
                 failures.iter().take(10).map(ToString::to_string).collect(),
                 failures.len(),
             ));

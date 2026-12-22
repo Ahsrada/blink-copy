@@ -275,7 +275,7 @@ pub(crate) fn copy_pending<'a>(
     planned: u64,
     lock: Option<File>,
 ) -> io::Result<(File, Context<'a>)> {
-    let (created, context) = stage_with_options(source, target, state, retain, planned, lock, 0)?;
+    let (created, context) = stage_file(source, target, state, retain, planned, lock)?;
     Ok((take_staged(target, created)?, context))
 }
 
@@ -287,7 +287,7 @@ pub(crate) fn copy_direct<'a>(
     planned: u64,
     lock: Option<File>,
 ) -> io::Result<Context<'a>> {
-    let (created, context) = stage_with_options(source, target, state, retain, planned, lock, 0)?;
+    let (created, context) = stage_file(source, target, state, retain, planned, lock)?;
     drop(take_staged(target, created)?);
     Ok(context)
 }
@@ -298,8 +298,7 @@ pub(crate) fn copy_replacement<'a>(
     state: &'a Progress,
     planned: u64,
 ) -> io::Result<(File, Context<'a>)> {
-    let (mut created, context) =
-        stage_with_options(source, target, state, false, planned, None, 0)?;
+    let (mut created, context) = stage_file(source, target, state, false, planned, None)?;
     let open = || {
         let readonly = clear_readonly(&reopen_staged(target, &created.id, FILE_READ_ATTRIBUTES)?)?;
         let file = reopen_staged(
@@ -323,17 +322,16 @@ pub fn copy_new(source: &Path, target: &Path, state: &Progress, retain: bool) ->
 
 #[cfg(test)]
 fn stage(source: &Path, target: &Path, state: &Progress, retain: bool) -> io::Result<Created> {
-    Ok(stage_with_options(source, target, state, retain, u64::MAX, None, 0)?.0)
+    Ok(stage_file(source, target, state, retain, u64::MAX, None)?.0)
 }
 
-fn stage_with_options<'a>(
+fn stage_file<'a>(
     source: &Path,
     target: &Path,
     state: &'a Progress,
     retain: bool,
     planned: u64,
     lock: Option<File>,
-    options: u32,
 ) -> io::Result<(Created, Context<'a>)> {
     let mut context = Context {
         state,
@@ -346,7 +344,7 @@ fn stage_with_options<'a>(
     };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
-        dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS | options,
+        dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS,
         pProgressRoutine: Some(progress),
         pvCallbackContext: std::ptr::from_ref(&context).cast_mut().cast(),
         ..Default::default()
@@ -407,18 +405,10 @@ fn clean_failed_stage(target: &Path, id: &FileId, error: io::Error) -> io::Error
 }
 
 fn cleanup_error(target: &Path, error: io::Error, cleanup: io::Error) -> io::Error {
-    let kind = if error.kind() == io::ErrorKind::Interrupted {
-        io::ErrorKind::Other
-    } else {
-        error.kind()
-    };
-    io::Error::new(
-        kind,
-        format!(
-            "{error} 임시 파일 정리 실패  {}  {cleanup}",
-            target.display()
-        ),
-    )
+    io::Error::other(format!(
+        "{error} 임시 파일 정리 실패  {}  {cleanup}",
+        target.display()
+    ))
 }
 
 fn copy_error(hr: i32, state: &Progress) -> io::Error {
